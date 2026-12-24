@@ -39,7 +39,7 @@ let currentConfigKey = '';
  * Ottiene o inizializza l'istanza del client Supabase caricando l'SDK (221 KB) in modo asincrono
  * senza bloccare il thread principale al primo rendering dell'interfaccia.
  */
-export async function getSupabaseClient() {
+async function getSupabaseClient() {
   const { url, anonKey } = getSupabaseConfig();
 
   if (!url || !anonKey) {
@@ -74,27 +74,6 @@ export async function getSupabaseClient() {
 export function isSupabaseConfigured() {
   const { url, anonKey } = getSupabaseConfig();
   return Boolean(url && anonKey);
-}
-
-/**
- * Salva le credenziali Supabase inserite manualmente dall'utente
- */
-export function saveCustomSupabaseConfig(url, anonKey) {
-  try {
-    if (url) localStorage.setItem(STORAGE_KEYS.SUPABASE_URL, url.trim());
-    else localStorage.removeItem(STORAGE_KEYS.SUPABASE_URL);
-
-    if (anonKey) localStorage.setItem(STORAGE_KEYS.SUPABASE_ANON_KEY, anonKey.trim());
-    else localStorage.removeItem(STORAGE_KEYS.SUPABASE_ANON_KEY);
-
-    // Reset istanza per applicare i nuovi dati
-    supabaseInstance = null;
-    currentConfigKey = '';
-    return true;
-  } catch (e) {
-    console.error('Errore salvataggio credenziali Supabase:', e);
-    return false;
-  }
 }
 
 /**
@@ -237,11 +216,12 @@ export function markCloudBackupSyncedAt(isoStr) {
 /**
  * Sincronizzazione automatica unificata con la Coda Offline Persistente
  */
-export function triggerDebouncedCloudSync(getBackupFn, delayMs = 1500) {
+export function triggerDebouncedCloudSync(delayMs = 1500) {
   try {
     const isAutoSyncEnabled = localStorage.getItem(STORAGE_KEYS.CLOUD_AUTOSYNC) !== 'false';
     if (!isAutoSyncEnabled || !isSupabaseConfigured()) return;
-    triggerQueueFlush(delayMs);
+    const safeDelay = typeof delayMs === 'number' && Number.isFinite(delayMs) ? delayMs : 1500;
+    triggerQueueFlush(safeDelay);
   } catch (e) {}
 }
 

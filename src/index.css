@@ -118,39 +118,7 @@ button:active:not(:disabled),
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.stitched-card::before {
-  display: none;
-}
-
-/* Sfondo vortice ipnotico dell'Altro Mondo (Coraline Tunnel Texture per Dashboard & Calendario) */
-.vortex-card {
-  position: relative;
-  overflow: hidden;
-}
-
-.vortex-card > * {
-  position: relative;
-  z-index: 1;
-}
-
-.vortex-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image:
-    radial-gradient(circle at center, rgba(12, 16, 19, 0) 35%, rgba(12, 16, 19, 0.75) 90%),
-    url('./assets/coraline-vortex-bg.webp');
-  background-position: center center;
-  background-size: cover;
-  background-repeat: no-repeat;
-  opacity: 0.06;
-  pointer-events: none;
-  border-radius: inherit;
-  z-index: 0;
-}
-
 /* Preferenze Utente: disattiva trama vortice ovunque se scelto nelle impostazioni */
-body.no-vortex-bg .vortex-card::after,
 body.no-vortex-bg .vortex-bg-layer {
   display: none !important;
 }
@@ -185,10 +153,6 @@ body.no-floating-fx * {
 
 .stop-motion-icon {
   animation: stopMotionSnap 0.24s cubic-bezier(0.2, 0.9, 0.3, 1) forwards;
-}
-
-.font-gothic {
-  font-family: var(--font-gothic);
 }
 
 /* Rimozione globale della barra di scorrimento visiva senza bloccare lo scroll touch */

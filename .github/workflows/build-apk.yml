@@ -122,7 +122,7 @@ jobs:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
           name: Coraline Tracker ${{ inputs.tag_name || github.ref_name }}
           body: |
-            ### 🪡 Coraline Tracker v2.9.0 per Asia
+            ### 🪡 Coraline Tracker ${{ inputs.tag_name || github.ref_name }} per Asia
             - **Modalità Neve (24 Dic – 10 Gen)**: fiocchi animati e neve sagomata su tutti i box, con toggle dedicato nelle Impostazioni.
             - **Notifiche 2.0**: azioni rapide 1-tap dalla tendina Android (`Pietra Verde`, `Chiave`, `Apri Diario`), coda rolling 7 giorni con 36 testi vari anti-pressione e Recupero Gentile al Mattino opzionale.
             - **La Lettera del Gatto**: riepilogo narrativo e metrico di fine mese con confronto col mese precedente e P.S. di Wybie.

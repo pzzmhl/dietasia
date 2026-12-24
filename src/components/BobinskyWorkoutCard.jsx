@@ -64,6 +64,11 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
 
     // Se lo stato esterno viene azzerato (es. deselezione dal Calendario), annulla eventuali timer e riapre la card
     if (!todayStatus) {
+      isSubmittingRef.current = false;
+      if (submitUnlockTimerRef.current) {
+        clearTimeout(submitUnlockTimerRef.current);
+        submitUnlockTimerRef.current = null;
+      }
       if (dismissTimerRef.current) {
         clearTimeout(dismissTimerRef.current);
         dismissTimerRef.current = null;
@@ -139,7 +144,7 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
     submitUnlockTimerRef.current = setTimeout(() => {
       isSubmittingRef.current = false;
       submitUnlockTimerRef.current = null;
-    }, 400);
+    }, 120);
 
     if (status === 'yes') {
       hapticSuccess();

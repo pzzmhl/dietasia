@@ -12,19 +12,19 @@ import { LocalNotifications } from '@capacitor/local-notifications';
 import { Capacitor } from '@capacitor/core';
 import { STORAGE_KEYS } from '../constants/storageKeys.js';
 
-export const NOTIFICATION_ID = 42; // Legacy ID (sempre cancellato in reschedule)
+const NOTIFICATION_ID = 42; // Legacy ID (sempre cancellato in reschedule)
 export const EVENING_NOTIFICATION_IDS = [101, 102, 103, 104, 105, 106, 107];
 export const MORNING_NOTIFICATION_IDS = [201, 202, 203, 204, 205, 206, 207];
-export const ALL_MANAGED_REMINDER_IDS = [
+const ALL_MANAGED_REMINDER_IDS = [
   NOTIFICATION_ID,
   ...EVENING_NOTIFICATION_IDS,
   ...MORNING_NOTIFICATION_IDS
 ];
 
 export const QUICK_LOG_ACTION_TYPE_ID = 'CORALINE_DAILY_QUICK_LOG';
-export const NOTIFICATION_CHANNEL_ID = 'coraline_reminders';
+const NOTIFICATION_CHANNEL_ID = 'coraline_reminders';
 export const NOTIFICATION_ICON_NAME = 'ic_stat_coraline';
-export const NOTIFICATION_ICON_COLOR = '#8be574';
+const NOTIFICATION_ICON_COLOR = '#8be574';
 
 let channelInitialized = false;
 let actionTypesRegistered = false;
@@ -32,7 +32,7 @@ let actionTypesRegistered = false;
 /**
  * Pool serale Giorni 1–2 (14 micro-messaggi brevi, caldi e in-character).
  */
-export const DAILY_WARM_MESSAGES = [
+const DAILY_WARM_MESSAGES = [
   {
     title: '✦ Il Gatto Nero dal muretto ✦',
     body: "Un secondo e poi si dorme: com'è andata oggi, Asia? Segna dalla tendina."
@@ -94,7 +94,7 @@ export const DAILY_WARM_MESSAGES = [
 /**
  * Pool Giorni 3–4 senza apertura: tono ultra-morbido, zero sensi di colpa.
  */
-export const SOFT_REENTRY_MESSAGES = [
+const SOFT_REENTRY_MESSAGES = [
   {
     title: '✦ Nessun arretrato da recuperare ✦',
     body: 'Quando ti va, si riparte semplicemente da oggi. Nessuna corsa.'
@@ -132,7 +132,7 @@ export const SOFT_REENTRY_MESSAGES = [
 /**
  * Pool Giorno 6 (diradato dopo il giorno di pausa automatico).
  */
-export const SPARSE_GENTLE_MESSAGES = [
+const SPARSE_GENTLE_MESSAGES = [
   {
     title: '✦ Solo un saluto leggero ✦',
     body: 'Il tuo diario è sempre qui al sicuro, pronto per quando vuoi ripartire.'
@@ -162,7 +162,7 @@ export const SPARSE_GENTLE_MESSAGES = [
 /**
  * Pool Recupero Gentile al Mattino (suona solo se ieri è rimasto vuoto).
  */
-export const MORNING_RECOVERY_MESSAGES = [
+const MORNING_RECOVERY_MESSAGES = [
   {
     title: '✦ Buongiorno Asia: un pensiero su ieri ✦',
     body: "Ieri sera è scappata via? Com'è andata ieri? Segnala in 1 tap qui sotto."
@@ -196,17 +196,6 @@ export const MORNING_RECOVERY_MESSAGES = [
     body: 'Chiudiamo ieri in leggerezza così oggi parti da una pagina pulita.'
   }
 ];
-
-// Alias per retrocompatibilità
-export const IN_CHARACTER_NOTIFICATION_MESSAGES = DAILY_WARM_MESSAGES;
-
-/**
- * Estrae un messaggio casuale dal pool serale caldo.
- */
-export function getRandomInCharacterMessage() {
-  const index = Math.floor(Math.random() * DAILY_WARM_MESSAGES.length);
-  return DAILY_WARM_MESSAGES[index];
-}
 
 function formatLocalYMD(dateObj) {
   const y = dateObj.getFullYear();
@@ -375,7 +364,7 @@ export function buildRollingNotificationPlan({
  * Richiede i permessi per le notifiche in modo gentile e non bloccante.
  * Gestisce Android 13+ (POST_NOTIFICATIONS) e ambiente Web.
  */
-export async function requestNotificationPermission() {
+async function requestNotificationPermission() {
   try {
     if (Capacitor.isNativePlatform()) {
       const status = await LocalNotifications.checkPermissions();
@@ -550,6 +539,12 @@ export async function scheduleDailyReminder(timeStr, isTodayLogged = false, opti
     return false;
   }
 
+  // Su browser web standard non scheduliamo notifiche locali in background né chiediamo
+  // permessi non richiesti all'avvio (resta attivo il test esplicito dalle Impostazioni).
+  if (!Capacitor.isNativePlatform()) {
+    return false;
+  }
+
   try {
     const hasPermission = await requestNotificationPermission();
     if (!hasPermission) return false;
@@ -614,87 +609,6 @@ export function subscribeNotificationActions(onAction) {
       handle.remove();
     }
   };
-}
-
-/**
- * Notifica speciale di trama: Wybie celebra il traguardo di streak (solo se app in background).
- */
-export async function sendWybieStreakNotification(streak) {
-  if (typeof document !== 'undefined' && !document.hidden) return false;
-  try {
-    await requestNotificationPermission();
-    await initNotificationChannels();
-
-    const title = '✦ Wybie è fiero di te, Asia! ✦';
-    const body = `Ehi Asia, ${streak} giorni di fila senza sgarrare! Persino la nonna sarebbe impressionata!`;
-
-    if (Capacitor.isNativePlatform()) {
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            title,
-            body,
-            id: 1000 + Number(streak),
-            channelId: NOTIFICATION_CHANNEL_ID,
-            smallIcon: NOTIFICATION_ICON_NAME,
-            iconColor: NOTIFICATION_ICON_COLOR,
-            autoCancel: true,
-            schedule: { at: new Date(Date.now() + 250) }
-          }
-        ]
-      });
-      return true;
-    }
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body, icon: '/favicon.png' });
-      return true;
-    }
-  } catch (err) {
-    return false;
-  }
-  return false;
-}
-
-/**
- * Notifica speciale di trama: esaurimento chiavi jolly (solo se app in background).
- */
-export async function sendOtherMotherKeysDepletedNotification(keysPerMonth = 4) {
-  if (typeof document !== 'undefined' && !document.hidden) return false;
-  try {
-    await requestNotificationPermission();
-    await initNotificationChannels();
-
-    const safeKeys = Math.max(1, Math.round(Number(keysPerMonth) || 4));
-    const title = '✦ La bussola è nelle tue mani! ✦';
-    const body = safeKeys === 1
-      ? 'La tua chiave del mese ha fatto il suo lavoro, Asia. Nel mondo reale ogni giorno si rinnova con la tua bussola quotidiana.'
-      : `Le tue ${safeKeys} chiavi hanno fatto il loro lavoro questo mese, Asia. Nel mondo reale ogni giorno si rinnova con la tua bussola quotidiana.`;
-
-    if (Capacitor.isNativePlatform()) {
-      await LocalNotifications.schedule({
-        notifications: [
-          {
-            title,
-            body,
-            id: 2001,
-            channelId: NOTIFICATION_CHANNEL_ID,
-            smallIcon: NOTIFICATION_ICON_NAME,
-            iconColor: NOTIFICATION_ICON_COLOR,
-            autoCancel: true,
-            schedule: { at: new Date(Date.now() + 250) }
-          }
-        ]
-      });
-      return true;
-    }
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, { body, icon: '/favicon.png' });
-      return true;
-    }
-  } catch (err) {
-    return false;
-  }
-  return false;
 }
 
 /**

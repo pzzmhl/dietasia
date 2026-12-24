@@ -55,8 +55,6 @@ import {
   saveWorkoutLog,
   getWeeklyWorkoutGoal,
   saveWeeklyWorkoutGoal,
-  exportFullCloudBackupPayload,
-  restoreFullCloudBackupPayload,
   mergeAndRestoreCloudBackup,
   getCustomAvatar,
   saveCustomAvatar
@@ -177,7 +175,7 @@ export default function App() {
   const handleSaveWorkout = useCallback((dateStr, status) => {
     const updated = saveWorkoutLog(dateStr, status);
     setWorkoutLogs(updated);
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
 
     // Se ha completato l'allenamento "Sì" oggi, e Wybie non ha parlato ieri (giorni alterni):
     if (dateStr === todayStr && status === 'yes' && canWybieSpeakToday(todayStr)) {
@@ -195,7 +193,7 @@ export default function App() {
   const handleAvatarChange = useCallback((newAvatar) => {
     saveCustomAvatar(newAvatar);
     setCustomAvatar(newAvatar);
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
   }, []);
 
   // Modal Selezione Esito Giorno
@@ -212,8 +210,7 @@ export default function App() {
 
   // Modal Eventi di Trama Speciali (Altra Madre chiavi esaurite)
   const [storyModalState, setStoryModalState] = useState({
-    isOpen: false,
-    type: 'other_mother_keys'
+    isOpen: false
   });
 
   // Modal del Tutor Gatto Nero e Memorizzazione Ultima Frase
@@ -361,13 +358,13 @@ export default function App() {
       key: 'keys_per_month',
       payload: { keysPerMonth: newCount }
     });
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
   }, []);
 
   const handleChangeWeeklyWorkoutGoal = useCallback((newGoal) => {
     const saved = saveWeeklyWorkoutGoal(newGoal);
     setWeeklyWorkoutGoal(saved);
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
   }, []);
 
   const handleRestoreSuccess = useCallback(() => {
@@ -581,7 +578,7 @@ export default function App() {
       }
     } catch (e) {}
 
-    // Controllo aggiornamenti non invasivo in background (rispetta la cache di 12 ore)
+    // Controllo aggiornamenti non invasivo in background (rispetta la cache di 30 minuti)
     const updateCheckTimer = setTimeout(() => {
       checkForAppUpdates({ force: false })
         .then((res) => {
@@ -692,7 +689,7 @@ export default function App() {
       saveDayLog(validTarget, { dietState: 'success' });
       const updated = getAllLogs();
       setAllLogs(updated);
-      triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+      triggerDebouncedCloudSync();
       setIsDailyGreetingOpen(false);
       triggerHapticFeedback('success');
       handleCatSpeak(
@@ -716,7 +713,7 @@ export default function App() {
       saveDayLog(validTarget, { dietState: 'cheat_key' });
       const updated = getAllLogs();
       setAllLogs(updated);
-      triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+      triggerDebouncedCloudSync();
       setIsDailyGreetingOpen(false);
       triggerHapticFeedback('key');
       handleCatSpeak('🗝️ Chiave della Libertà custodita da notifica!');
@@ -775,7 +772,7 @@ export default function App() {
     saveDayLog(targetDate, { dietState: newStatus });
     const updatedLogs = getAllLogs();
     setAllLogs(updatedLogs);
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
 
     // 1. Chiude il modal di selezione del giorno se aperto
     setDayModalState({ isOpen: false, dateStr: null });
@@ -793,11 +790,7 @@ export default function App() {
         // Evento speciale in-app: chiavi mensili esaurite (niente notifica doppione in foreground)
         if (modalOpenTimerRef.current) clearTimeout(modalOpenTimerRef.current);
         modalOpenTimerRef.current = setTimeout(() => {
-          setStoryModalState({
-            isOpen: true,
-            type: 'other_mother_keys',
-            streak: 0
-          });
+          setStoryModalState({ isOpen: true });
         }, 120);
       } else {
         // Ancora qualche chiave rimasta: parla il Gatto
@@ -1025,9 +1018,6 @@ export default function App() {
         <div style={{ position: 'relative', zIndex: 10 }}>
           <SecretDoor onOpenSettings={() => handleOpenSettings('settings')} />
         </div>
-
-        {/* 6. DEDICA NELLA NOTTE STELLATA */}
-
 
       {/* TOPO SALTATORE FLOTTANTE IN BASSO A SINISTRA CON NUVOLETTA CARTONATA */}
       <FloatingJumpingMouse

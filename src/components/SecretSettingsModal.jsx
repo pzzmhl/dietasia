@@ -314,7 +314,7 @@ export default function SecretSettingsModal({
         morningRecoveryTime: nextMorningTime
       }
     });
-    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+    triggerDebouncedCloudSync();
 
     if (nextEveningEnabled || nextMorningEnabled) {
       scheduleDailyReminder(nextEveningTime, isTodayAlreadyLogged, {
