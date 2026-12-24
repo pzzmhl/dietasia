@@ -7,11 +7,13 @@ import gearBallImg from '../assets/gear-ball.webp';
 import keyImg from '../assets/key.webp';
 import vortexBg from '../assets/coraline-vortex-bg.webp';
 import starryBg from '../assets/coraline-starry-bg.webp';
-import { getMonthWorkoutCount, getConsecutiveDietStreak, getTodayDateString } from '../utils/storage';
+import { getMonthWorkoutCount, getConsecutiveDietStreak, getTodayDateString, getWeeklyWorkoutProgress } from '../utils/storage';
+import { MONTHS_IT } from '../utils/monthlyLetter';
 import { calculateMTDComparison } from '../utils/historicalStats';
 import { triggerHapticFeedback } from '../utils/haptics';
 import { getUIElementExplanation } from '../data/catExplanations';
 import { useInViewport } from '../hooks/useInViewport.js';
+import SnowCap from './SnowCap';
 
 /**
  * Dashboard Statistiche Mensile Stile Coraline:
@@ -27,7 +29,10 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
   allLogs = {},
   workoutLogs = {},
   keysPerMonth = 4,
-  onCatSpeak
+  onCatSpeak,
+  isSnowActive = false,
+  weeklyWorkoutGoal = 3,
+  onOpenMonthlyLetter = null
 }) {
   const [activeTooltip, setActiveTooltip] = useState(null);
   const tooltipTimeoutRef = useRef(null);
@@ -48,8 +53,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
   const workoutCount = useMemo(() => {
     const monthPrefix = `${safeYear}-${String(safeMonth + 1).padStart(2, '0')}`;
     if (monthPrefix > effectiveTodayStr.slice(0, 7)) return 0;
-    return getMonthWorkoutCount(workoutLogs, safeYear, safeMonth);
+    return getMonthWorkoutCount(workoutLogs, safeYear, safeMonth, effectiveTodayStr);
   }, [workoutLogs, safeYear, safeMonth, effectiveTodayStr]);
+
+  const weeklyWorkoutProgress = useMemo(() => {
+    return getWeeklyWorkoutProgress(workoutLogs, effectiveTodayStr, weeklyWorkoutGoal);
+  }, [workoutLogs, effectiveTodayStr, weeklyWorkoutGoal]);
 
   const mtdStats = useMemo(() => {
     return calculateMTDComparison(allLogs, workoutLogs, safeYear, safeMonth, effectiveTodayStr);
@@ -69,7 +78,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
       }
     });
 
-    const streak = getConsecutiveDietStreak(allLogs);
+    const streak = getConsecutiveDietStreak(allLogs, effectiveTodayStr);
     const totalLogged = sCount + cCount + kCount;
     // Calcolo corretto dell'aderenza basato sui giorni registrati (null se 0 giorni compilati)
     const rate = totalLogged > 0
@@ -123,24 +132,31 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
   };
 
   return (
-    <div 
+    <div
       id="dashboard-stats-section"
-      ref={statsViewportRef}
-      className={`perf-contain-card${isStatsInViewport ? '' : ' offscreen-anim-paused'}`}
       style={{
-        width: '100%',
-        borderRadius: '24px',
-        background: 'linear-gradient(180deg, rgba(20, 45, 76, 0.96) 0%, rgba(12, 16, 19, 0.97) 62%, rgba(48, 49, 49, 0.98) 100%)',
-        border: '1.5px solid rgba(47, 77, 108, 0.55)',
-        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(208, 207, 205, 0.18), 0 0 24px rgba(47, 77, 108, 0.25)',
-        padding: '24px 14px 18px 14px',
-        marginTop: '6px',
-        marginBottom: '24px',
-        boxSizing: 'border-box',
         position: 'relative',
-        overflow: 'hidden'
+        width: '100%',
+        marginTop: '6px',
+        marginBottom: '24px'
       }}
     >
+      <SnowCap active={isSnowActive} variant="wide-c" />
+      <div
+        ref={statsViewportRef}
+        className={`perf-contain-card${isStatsInViewport ? '' : ' offscreen-anim-paused'}`}
+        style={{
+          width: '100%',
+          borderRadius: '24px',
+          background: 'linear-gradient(180deg, rgba(20, 45, 76, 0.96) 0%, rgba(12, 16, 19, 0.97) 62%, rgba(48, 49, 49, 0.98) 100%)',
+          border: '1.5px solid rgba(47, 77, 108, 0.55)',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.88), inset 0 1px 0 rgba(208, 207, 205, 0.18), 0 0 24px rgba(47, 77, 108, 0.25)',
+          padding: '24px 14px 18px 14px',
+          boxSizing: 'border-box',
+          position: 'relative',
+          overflow: 'hidden'
+        }}
+      >
       {/* SFONDO CON CIELO STELLATO MAGICO DI CORALINE (VIGNETTA NATIVA ZERO FBO) */}
       <div style={{
         position: 'absolute',
@@ -193,6 +209,15 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             onCatSpeak(getUIElementExplanation('dashboard_overview'));
           }
         }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            triggerHapticFeedback('selection');
+            if (onCatSpeak) {
+              onCatSpeak(getUIElementExplanation('dashboard_overview'));
+            }
+          }
+        }}
         style={{
           position: 'relative',
           zIndex: 1,
@@ -227,6 +252,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         {/* SCHEDA 1: DIETA SEGUITA (PIETRA VERDE - RIGA 1 SX) */}
         <div 
           onClick={() => toggleTooltip('success')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('success');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Pietra Verde: Dieta Seguita"
@@ -265,6 +296,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-a" />
 
           <img 
             src={seeingStoneImg} 
@@ -339,6 +371,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         {/* SCHEDA 2: IMPREVISTI REGISTRATI (BOTTONE NERO - RIGA 1 DX) */}
         <div 
           onClick={() => toggleTooltip('cheat')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('cheat');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Bottone Nero: Imprevisti Registrati"
@@ -377,6 +415,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-b" />
 
           <img 
             src={blackButtonImg} 
@@ -450,6 +489,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         {/* SCHEDA 3: CHIAVI DELLA FLESSIBILITÀ (CHIAVE NERA - RIGA 2 SX) */}
         <div 
           onClick={() => toggleTooltip('keys')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('keys');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Chiavi della Flessibilità"
@@ -488,6 +533,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-c" />
 
           <img 
             src={keyImg} 
@@ -553,6 +599,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         {/* SCHEDA 4: GIORNI DI ALLENAMENTO (PALLA DEL CAMBIO - RIGA 2 DX) */}
         <div 
           onClick={() => toggleTooltip('workout')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('workout');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Palla del Cambio: Giorni di Allenamento"
@@ -591,6 +643,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-b" />
 
           <img 
             src={gearBallImg} 
@@ -659,11 +712,56 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
               'Media altri: —'
             )}
           </div>
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '4px',
+            marginTop: '5px',
+            position: 'relative',
+            zIndex: 1
+          }}>
+            <span style={{
+              fontSize: '9px',
+              fontFamily: 'var(--font-gothic)',
+              fontWeight: 700,
+              color: weeklyWorkoutProgress.isGoalReached ? '#8be574' : 'rgba(208, 207, 205, 0.78)'
+            }}>
+              Sett: {weeklyWorkoutProgress.completed}/{weeklyWorkoutProgress.goal}
+            </span>
+            <span aria-hidden="true" style={{ display: 'inline-flex', gap: '2.5px' }}>
+              {Array.from({ length: weeklyWorkoutProgress.goal }).map((_, idx) => {
+                const filled = idx < weeklyWorkoutProgress.completed;
+                return (
+                  <span
+                    key={idx}
+                    style={{
+                      width: '5.5px',
+                      height: '5.5px',
+                      borderRadius: '50%',
+                      backgroundColor: filled
+                        ? (weeklyWorkoutProgress.isGoalReached ? '#8be574' : 'rgb(215, 175, 130)')
+                        : 'rgba(208, 207, 205, 0.2)',
+                      boxShadow: filled
+                        ? (weeklyWorkoutProgress.isGoalReached ? '0 0 4px rgba(139, 229, 116, 0.85)' : '0 0 4px rgba(215, 175, 130, 0.75)')
+                        : 'none'
+                    }}
+                  />
+                );
+              })}
+            </span>
+          </div>
         </div>
 
         {/* SCHEDA 5: GIORNI DI FILA / STREAK (STELLA DEL CIRCO - RIGA 3 SX) */}
         <div 
           onClick={() => toggleTooltip('streak')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('streak');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Palla del Circo: Giorni Consecutivi"
@@ -702,6 +800,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-c" />
 
           <img 
             src={streakStarImg} 
@@ -775,6 +874,12 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         {/* SCHEDA 6: PERCENTUALE DI RIUSCITA DEL MESE CORRENTE (LIBELLULA - RIGA 3 DX) */}
         <div 
           onClick={() => toggleTooltip('rate')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              toggleTooltip('rate');
+            }
+          }}
           role="button"
           tabIndex={0}
           aria-label="Libellula: Percentuale di successo nel mese"
@@ -813,6 +918,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
             borderRadius: 'inherit',
             zIndex: 0
           }} />
+          <SnowCap active={isSnowActive} variant="card-a" />
 
           <img 
             src={dragonflyImg} 
@@ -887,6 +993,41 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
         </div>
       </div>
 
+      {/* PULSANTE LA LETTERA DEL GATTO (Riepilogo Mensile) */}
+      {onOpenMonthlyLetter && (
+        <button
+          type="button"
+          onClick={() => {
+            triggerHapticFeedback('selection');
+            onOpenMonthlyLetter(safeYear, safeMonth);
+          }}
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            width: '100%',
+            marginTop: '14px',
+            padding: '10px 14px',
+            borderRadius: '14px',
+            border: '1px dashed rgba(216, 198, 21, 0.45)',
+            backgroundColor: 'rgba(13, 44, 73, 0.55)',
+            color: 'var(--coraline-yellow)',
+            fontFamily: 'var(--font-gothic)',
+            fontSize: '11.5px',
+            fontWeight: 700,
+            letterSpacing: '0.4px',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '6px',
+            boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.06)'
+          }}
+        >
+          <span>✉️</span>
+          <span>Apri la Lettera del Gatto ({MONTHS_IT[safeMonth]})</span>
+        </button>
+      )}
+
       <style>{`
         /* Fluttuazione organica in stile stop-motion per gli oggetti della dashboard */
         @keyframes dashboardKeyFloat {
@@ -934,6 +1075,7 @@ const MonthStatsBar = React.memo(function MonthStatsBar({
           }
         }
       `}</style>
+      </div>
     </div>
   );
 });

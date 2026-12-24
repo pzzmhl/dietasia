@@ -2533,7 +2533,7 @@ export function getSmartSituationalCatQuote(state = {}) {
   const now = state.now || new Date();
   const hours = now.getHours();
   const minutes = now.getMinutes();
-  const isNight = (hours >= 22 && minutes >= 30) || (hours < 5);
+  const isNight = (hours === 22 && minutes >= 30) || hours >= 23 || hours < 5;
 
   // 1. Notte (22:30 - 05:00)
   if (isNight) {
@@ -2582,7 +2582,7 @@ export function getSmartSituationalCatQuote(state = {}) {
   if (state.todayStatus === 'cheat') {
     return getRandomCatQuote('click_cheat');
   }
-  if (state.todayStatus === 'key') {
+  if (state.todayStatus === 'cheat_key' || state.todayStatus === 'key') {
     return getRandomCatQuote('click_key');
   }
 

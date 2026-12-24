@@ -16,6 +16,7 @@ const FADE_DURATION_MS = 2400;
 let audioElement = null;
 let fadeInterval = null;
 let hasUserInteracted = false;
+let isPausedForExternalPortal = false;
 let listeners = new Set();
 
 /**
@@ -72,8 +73,8 @@ function getOrCreateAudio() {
             audioElement.pause();
           }
         } else {
-          if (isMusicEnabled() && audioElement && audioElement.paused && hasUserInteracted) {
-            playMusicWithFadeIn();
+          if (isMusicEnabled() && !isPausedForExternalPortal && audioElement && audioElement.paused && hasUserInteracted) {
+            playMusicWithFadeIn({ fromLifecycle: true });
           }
         }
       });
@@ -128,8 +129,12 @@ function fadeVolumeTo(targetVol, durationMs, onComplete) {
  * Avvia la riproduzione con dissolvenza in entrata (fade-in)
  * Rispetta rigorosamente lo stato muto salvato dall'utente.
  */
-export function playMusicWithFadeIn() {
+export function playMusicWithFadeIn({ fromLifecycle = false } = {}) {
   if (!isMusicEnabled()) return;
+  if (fromLifecycle && isPausedForExternalPortal) return;
+  if (!fromLifecycle) {
+    isPausedForExternalPortal = false;
+  }
   const audio = getOrCreateAudio();
   if (!audio) return;
 
@@ -166,6 +171,15 @@ export function stopMusicWithFadeOut() {
       audio.currentTime = 0;
     } catch (e) {}
   });
+}
+
+/**
+ * Sospende la musica locale quando l'utente apre un portale esterno (Spotify/YouTube),
+ * impedendo la riattivazione automatica sovrapposta al ritorno nell'app finché non la riattiva.
+ */
+export function pauseMusicForExternalPortal() {
+  isPausedForExternalPortal = true;
+  stopMusicWithFadeOut();
 }
 
 /**
@@ -244,8 +258,10 @@ export function setMusicEnabled(enabled) {
   }
 
   if (enabled) {
+    isPausedForExternalPortal = false;
     playMusicWithFadeIn();
   } else {
+    isPausedForExternalPortal = false;
     stopMusicWithFadeOut();
   }
 

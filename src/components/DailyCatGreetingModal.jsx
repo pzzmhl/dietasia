@@ -174,7 +174,7 @@ export default function DailyCatGreetingModal({ isOpen, onClose, dateStr, initia
             width={175}
             height={310}
             loading="eager"
-            fetchPriority="high"
+            {...{ fetchpriority: 'high' }}
             decoding="async"
             draggable={false}
             style={{

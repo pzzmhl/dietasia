@@ -65,8 +65,34 @@ export function openCoralineSpotifyShuffle() {
       document.body.removeChild(invisibleLink);
 
       // 2. Se l'app non è installata o non risponde dopo 600ms, fallback sul browser
-      setTimeout(() => {
-        if (typeof document !== 'undefined' && document.hasFocus()) {
+      let fallbackTimer = null;
+      const cancelFallback = () => {
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('blur', onLeave);
+        }
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', onLeave);
+        }
+      };
+      const onLeave = () => {
+        if (typeof document !== 'undefined' && (document.hidden || !document.hasFocus())) {
+          cancelFallback();
+        }
+      };
+      if (typeof window !== 'undefined') {
+        window.addEventListener('blur', onLeave, { once: true });
+      }
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onLeave, { once: true });
+      }
+      fallbackTimer = setTimeout(() => {
+        const shouldOpenWeb = typeof document !== 'undefined' && !document.hidden && document.hasFocus();
+        cancelFallback();
+        if (shouldOpenWeb) {
           window.open(webUrl, '_blank');
         }
       }, 600);

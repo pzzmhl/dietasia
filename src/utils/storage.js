@@ -186,13 +186,18 @@ export function exportFullCloudBackupPayload() {
   const logs = getAllLogs();
   const workoutLogs = getWorkoutLogs();
   let keysPerMonth = 4;
-  let reminderTime = '20:00';
+  let weeklyWorkoutGoal = getWeeklyWorkoutGoal();
+  let reminderTime = '20:30';
   let reminderEnabled = true;
+  let morningRecoveryEnabled = true;
+  let morningRecoveryTime = '09:15';
 
   try {
     keysPerMonth = Number(localStorage.getItem(STORAGE_KEYS.KEYS_PER_MONTH)) || 4;
-    reminderTime = localStorage.getItem(STORAGE_KEYS.REMINDER_TIME) || '20:00';
+    reminderTime = localStorage.getItem(STORAGE_KEYS.REMINDER_TIME) || '20:30';
     reminderEnabled = localStorage.getItem(STORAGE_KEYS.REMINDER_ENABLED) !== 'false';
+    morningRecoveryEnabled = localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED) !== 'false';
+    morningRecoveryTime = localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_TIME) || '09:15';
   } catch (e) {}
 
   const activeLogsCount = Object.values(logs).filter(
@@ -208,10 +213,13 @@ export function exportFullCloudBackupPayload() {
     logs,
     workoutLogs,
     keysPerMonth,
+    weeklyWorkoutGoal,
     profileAvatar: getCustomAvatar(),
     preferences: {
       reminderTime,
-      reminderEnabled
+      reminderEnabled,
+      morningRecoveryEnabled,
+      morningRecoveryTime
     }
   };
 }
@@ -288,11 +296,20 @@ export function restoreFullCloudBackupPayload(payload) {
     } catch (e) {}
   }
 
-  // 3. Ripristina chiavi per mese
+  // 3. Ripristina chiavi per mese e obiettivo settimanale allenamenti
   const safeKeys = Number(payload.keysPerMonth);
   if (Number.isFinite(safeKeys) && safeKeys >= 0 && safeKeys <= 31) {
     try {
       localStorage.setItem(STORAGE_KEYS.KEYS_PER_MONTH, String(Math.round(safeKeys)));
+    } catch (e) {}
+  }
+
+  let restoredWeeklyGoal = getWeeklyWorkoutGoal();
+  const safeGoal = Number(payload.weeklyWorkoutGoal);
+  if (Number.isFinite(safeGoal) && safeGoal >= 1 && safeGoal <= 7) {
+    restoredWeeklyGoal = Math.round(safeGoal);
+    try {
+      localStorage.setItem(STORAGE_KEYS.WEEKLY_WORKOUT_GOAL, String(restoredWeeklyGoal));
     } catch (e) {}
   }
 
@@ -310,6 +327,12 @@ export function restoreFullCloudBackupPayload(payload) {
       if (payload.preferences.reminderEnabled !== undefined) {
         localStorage.setItem(STORAGE_KEYS.REMINDER_ENABLED, payload.preferences.reminderEnabled ? 'true' : 'false');
       }
+      if (typeof payload.preferences.morningRecoveryTime === 'string' && /^\d{2}:\d{2}$/.test(payload.preferences.morningRecoveryTime)) {
+        localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_TIME, payload.preferences.morningRecoveryTime);
+      }
+      if (payload.preferences.morningRecoveryEnabled !== undefined) {
+        localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED, payload.preferences.morningRecoveryEnabled ? 'true' : 'false');
+      }
     } catch (e) {}
   }
 
@@ -324,7 +347,191 @@ export function restoreFullCloudBackupPayload(payload) {
     logs: importedLogs,
     workoutLogs: importedWorkouts,
     keysPerMonth: Number.isFinite(safeKeys) ? Math.round(safeKeys) : 4,
+    weeklyWorkoutGoal: restoredWeeklyGoal,
     profileAvatar: payload.profileAvatar || null
+  };
+}
+
+/**
+ * Unisce in sicurezza il backup Cloud con i dati locali esistenti (per singola data,
+ * zero perdita di storico su nuovo dispositivo o cambio telefono).
+ * @param {object} cloudPayload
+ * @param {{ preferCloudOnConflict?: boolean }} [options]
+ */
+export function mergeAndRestoreCloudBackup(cloudPayload, { preferCloudOnConflict = true } = {}) {
+  if (!cloudPayload || typeof cloudPayload !== 'object' || Array.isArray(cloudPayload)) {
+    throw new Error('I dati del backup cloud non sono validi.');
+  }
+
+  const dateRegex = /^\d{4}-\d{2}-\d{2}$/;
+  const validStates = ['success', 'cheat', 'cheat_key'];
+
+  const localLogs = getAllLogs();
+  const rawCloudLogs = (cloudPayload.logs && typeof cloudPayload.logs === 'object' && !Array.isArray(cloudPayload.logs))
+    ? cloudPayload.logs
+    : {};
+
+  const sanitizeDietEntry = (entry) => {
+    if (!entry || typeof entry !== 'object' || !validStates.includes(entry.dietState)) return null;
+    return {
+      ...entry,
+      dietState: entry.dietState,
+      updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : ''
+    };
+  };
+
+  // 1. Merge log dieta per data con confronto updatedAt ISO
+  const mergedLogs = {};
+  const allDietDates = new Set([...Object.keys(localLogs || {}), ...Object.keys(rawCloudLogs)]);
+  let localHadExtraData = false;
+
+  allDietDates.forEach((dStr) => {
+    if (!dateRegex.test(dStr)) return;
+    const localEntry = sanitizeDietEntry(localLogs[dStr]);
+    const cloudEntry = sanitizeDietEntry(rawCloudLogs[dStr]);
+
+    if (localEntry && !cloudEntry) {
+      mergedLogs[dStr] = { ...localEntry, updatedAt: localEntry.updatedAt || new Date().toISOString() };
+      localHadExtraData = true;
+    } else if (!localEntry && cloudEntry) {
+      mergedLogs[dStr] = { ...cloudEntry, updatedAt: cloudEntry.updatedAt || new Date().toISOString() };
+    } else if (localEntry && cloudEntry) {
+      const lTime = localEntry.updatedAt ? Date.parse(localEntry.updatedAt) : 0;
+      const cTime = cloudEntry.updatedAt ? Date.parse(cloudEntry.updatedAt) : 0;
+      const safeL = Number.isFinite(lTime) ? lTime : 0;
+      const safeC = Number.isFinite(cTime) ? cTime : 0;
+
+      if (safeL > safeC) {
+        mergedLogs[dStr] = localEntry;
+        if (localEntry.dietState !== cloudEntry.dietState) localHadExtraData = true;
+      } else if (safeC > safeL) {
+        mergedLogs[dStr] = cloudEntry;
+      } else {
+        mergedLogs[dStr] = preferCloudOnConflict ? cloudEntry : localEntry;
+        if (!preferCloudOnConflict && localEntry.dietState !== cloudEntry.dietState) {
+          localHadExtraData = true;
+        }
+      }
+    }
+  });
+
+  // 2. Merge log allenamento per data (unione senza perdita)
+  const localWorkouts = getWorkoutLogs();
+  const rawCloudWorkouts = (cloudPayload.workoutLogs && typeof cloudPayload.workoutLogs === 'object' && !Array.isArray(cloudPayload.workoutLogs))
+    ? cloudPayload.workoutLogs
+    : {};
+  const mergedWorkouts = {};
+  const allWorkoutDates = new Set([...Object.keys(localWorkouts || {}), ...Object.keys(rawCloudWorkouts)]);
+
+  allWorkoutDates.forEach((dStr) => {
+    if (!dateRegex.test(dStr)) return;
+    const lVal = (localWorkouts[dStr] === 'yes' || localWorkouts[dStr] === 'no') ? localWorkouts[dStr] : null;
+    const cVal = (rawCloudWorkouts[dStr] === 'yes' || rawCloudWorkouts[dStr] === 'no') ? rawCloudWorkouts[dStr] : null;
+
+    if (lVal && !cVal) {
+      mergedWorkouts[dStr] = lVal;
+      localHadExtraData = true;
+    } else if (!lVal && cVal) {
+      mergedWorkouts[dStr] = cVal;
+    } else if (lVal && cVal) {
+      mergedWorkouts[dStr] = preferCloudOnConflict ? cVal : lVal;
+      if (!preferCloudOnConflict && lVal !== cVal) localHadExtraData = true;
+    }
+  });
+
+  // Scrittura atomica di dieta e allenamenti
+  try {
+    const serializedLogs = JSON.stringify(mergedLogs);
+    localStorage.setItem(STORAGE_KEY, serializedLogs);
+    localStorage.setItem(BACKUP_SNAPSHOT_KEY, serializedLogs);
+  } catch (e) {}
+  logsMemoryCache = mergedLogs;
+
+  try {
+    localStorage.setItem(WORKOUT_STORAGE_KEY, JSON.stringify(mergedWorkouts));
+  } catch (e) {}
+  workoutLogsMemoryCache = mergedWorkouts;
+
+  // 3. Merge preferenze (preserva valori non nulli)
+  let localKeys = 4;
+  try {
+    localKeys = Number(localStorage.getItem(STORAGE_KEYS.KEYS_PER_MONTH)) || 4;
+  } catch (e) {}
+  const cloudKeys = Number(cloudPayload.keysPerMonth);
+  const hasCloudKeys = Number.isFinite(cloudKeys) && cloudKeys >= 1 && cloudKeys <= 10;
+  const mergedKeys = hasCloudKeys
+    ? (preferCloudOnConflict ? Math.round(cloudKeys) : localKeys)
+    : localKeys;
+  try {
+    localStorage.setItem(STORAGE_KEYS.KEYS_PER_MONTH, String(mergedKeys));
+  } catch (e) {}
+
+  const localGoal = getWeeklyWorkoutGoal();
+  const cloudGoal = Number(cloudPayload.weeklyWorkoutGoal);
+  const hasCloudGoal = Number.isFinite(cloudGoal) && cloudGoal >= 1 && cloudGoal <= 7;
+  const mergedGoal = hasCloudGoal
+    ? (preferCloudOnConflict ? Math.round(cloudGoal) : localGoal)
+    : localGoal;
+  try {
+    localStorage.setItem(STORAGE_KEYS.WEEKLY_WORKOUT_GOAL, String(mergedGoal));
+  } catch (e) {}
+
+  const localAvatar = getCustomAvatar();
+  const cloudAvatar = typeof cloudPayload.profileAvatar === 'string' && cloudPayload.profileAvatar.length > 0
+    ? cloudPayload.profileAvatar
+    : null;
+  const mergedAvatar = preferCloudOnConflict
+    ? (cloudAvatar || localAvatar || null)
+    : (localAvatar || cloudAvatar || null);
+  try {
+    if (mergedAvatar) localStorage.setItem(STORAGE_KEYS.CUSTOM_AVATAR, mergedAvatar);
+  } catch (e) {}
+
+  if (cloudPayload.preferences && typeof cloudPayload.preferences === 'object') {
+    try {
+      const localTime = localStorage.getItem(STORAGE_KEYS.REMINDER_TIME);
+      const cloudTime = (typeof cloudPayload.preferences.reminderTime === 'string' && /^\d{2}:\d{2}$/.test(cloudPayload.preferences.reminderTime))
+        ? cloudPayload.preferences.reminderTime
+        : null;
+      if (cloudTime && (preferCloudOnConflict || !localTime)) {
+        localStorage.setItem(STORAGE_KEYS.REMINDER_TIME, cloudTime);
+      }
+      if (cloudPayload.preferences.reminderEnabled !== undefined) {
+        const localHasEnabled = localStorage.getItem(STORAGE_KEYS.REMINDER_ENABLED) !== null;
+        if (preferCloudOnConflict || !localHasEnabled) {
+          localStorage.setItem(STORAGE_KEYS.REMINDER_ENABLED, cloudPayload.preferences.reminderEnabled ? 'true' : 'false');
+        }
+      }
+      const localMorningTime = localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_TIME);
+      const cloudMorningTime = (typeof cloudPayload.preferences.morningRecoveryTime === 'string' && /^\d{2}:\d{2}$/.test(cloudPayload.preferences.morningRecoveryTime))
+        ? cloudPayload.preferences.morningRecoveryTime
+        : null;
+      if (cloudMorningTime && (preferCloudOnConflict || !localMorningTime)) {
+        localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_TIME, cloudMorningTime);
+      }
+      if (cloudPayload.preferences.morningRecoveryEnabled !== undefined) {
+        const localHasMorningEnabled = localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED) !== null;
+        if (preferCloudOnConflict || !localHasMorningEnabled) {
+          localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED, cloudPayload.preferences.morningRecoveryEnabled ? 'true' : 'false');
+        }
+      }
+    } catch (e) {}
+  }
+
+  const importedCount = new Set([
+    ...Object.keys(mergedLogs),
+    ...Object.keys(mergedWorkouts)
+  ]).size;
+
+  return {
+    success: true,
+    importedCount,
+    logs: mergedLogs,
+    workoutLogs: mergedWorkouts,
+    keysPerMonth: mergedKeys,
+    weeklyWorkoutGoal: mergedGoal,
+    profileAvatar: mergedAvatar,
+    localHadExtraData
   };
 }
 
@@ -636,18 +843,94 @@ export function saveWorkoutLog(dateStr, status) {
 }
 
 /**
+ * Ottiene l'obiettivo settimanale di allenamenti scelto dall'utente (1..7, default 3).
+ * @returns {number}
+ */
+export function getWeeklyWorkoutGoal() {
+  try {
+    const raw = Number(localStorage.getItem(STORAGE_KEYS.WEEKLY_WORKOUT_GOAL));
+    if (Number.isFinite(raw) && raw >= 1 && raw <= 7) {
+      return Math.round(raw);
+    }
+  } catch (e) {}
+  return 3;
+}
+
+/**
+ * Salva l'obiettivo settimanale di allenamenti (1..7) e lo accoda per la sync Cloud.
+ * @param {number} goal
+ * @returns {number}
+ */
+export function saveWeeklyWorkoutGoal(goal) {
+  const num = Number(goal);
+  const clamped = Number.isFinite(num) ? Math.max(1, Math.min(7, Math.round(num))) : 3;
+  try {
+    localStorage.setItem(STORAGE_KEYS.WEEKLY_WORKOUT_GOAL, String(clamped));
+  } catch (e) {}
+  try {
+    enqueueSyncOperation({
+      type: 'preferences',
+      key: 'weekly_workout_goal',
+      payload: { weeklyWorkoutGoal: clamped }
+    });
+  } catch (qErr) {}
+  return clamped;
+}
+
+/**
+ * Calcola il progresso allenamenti nella settimana ISO corrente (Lunedì–Domenica).
+ * @param {Record<string, 'yes' | 'no'>} workoutLogs
+ * @param {string} [todayStr]
+ * @param {number} [weeklyGoal]
+ */
+export function getWeeklyWorkoutProgress(workoutLogs = {}, todayStr = getTodayDateString(), weeklyGoal = 3) {
+  const safeGoal = Math.max(1, Math.min(7, Math.round(Number(weeklyGoal) || 3)));
+  const refDate = parseYMD(todayStr) || new Date();
+  refDate.setHours(12, 0, 0, 0);
+
+  const dayOfWeek = refDate.getDay(); // 0=Dom, 1=Lun, ..., 6=Sab
+  const offsetToMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  const monday = new Date(refDate);
+  monday.setDate(refDate.getDate() - offsetToMonday);
+
+  const weekDates = [];
+  const completedDates = [];
+  let completed = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday);
+    d.setDate(monday.getDate() + i);
+    const dStr = formatYMD(d);
+    weekDates.push(dStr);
+    if (dStr <= todayStr && workoutLogs && workoutLogs[dStr] === 'yes') {
+      completed++;
+      completedDates.push(dStr);
+    }
+  }
+
+  return {
+    completed,
+    goal: safeGoal,
+    isGoalReached: completed >= safeGoal,
+    weekDates,
+    completedDates
+  };
+}
+
+/**
  * Calcola i giorni di allenamento ('yes') per un determinato mese
  * @param {Record<string, 'yes' | 'no'>} workoutLogs 
  * @param {number} year 
  * @param {number} month 0-indexed
+ * @param {string | null} [maxDateStr] Se fornito, esclude date successive
  * @returns {number}
  */
-export function getMonthWorkoutCount(workoutLogs, year, month) {
+export function getMonthWorkoutCount(workoutLogs, year, month, maxDateStr = null) {
   if (!workoutLogs || typeof workoutLogs !== 'object') return 0;
   const prefix = `${year}-${String(month + 1).padStart(2, '0')}`;
   let count = 0;
   Object.entries(workoutLogs).forEach(([dateStr, status]) => {
-    if (dateStr.startsWith(prefix) && status === 'yes') {
+    if (dateStr.startsWith(prefix) && status === 'yes' && (!maxDateStr || dateStr <= maxDateStr)) {
       count++;
     }
   });

@@ -14,6 +14,7 @@ import { hapticSuccess, hapticLight } from '../utils/haptics';
 export default function DayWorkoutModal({
   isOpen,
   dateStr,
+  todayStr: propTodayStr,
   currentStatus = null,
   onSelectStatus,
   onClose
@@ -31,8 +32,12 @@ export default function DayWorkoutModal({
     }
   }, [isOpen, dateStr]);
 
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayStr = (propTodayStr && /^\d{4}-\d{2}-\d{2}$/.test(propTodayStr))
+    ? propTodayStr
+    : (() => {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      })();
   if (!isOpen || !dateStr || dateStr > todayStr) return null;
 
   const handleSelect = (targetStatus) => {

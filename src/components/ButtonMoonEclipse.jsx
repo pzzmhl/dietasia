@@ -6,6 +6,7 @@ import { triggerHapticFeedback } from '../utils/haptics';
 import { getUIElementExplanation } from '../data/catExplanations';
 import { getSyncStatus, subscribeSyncStatus } from '../utils/syncQueue.js';
 import { useInViewport } from '../hooks/useInViewport.js';
+import SnowCap from './SnowCap';
 
 // Immagine profilo Boring Blue Boy da Coraline
 import profileAvatarImg from '../assets/profile-avatar.webp';
@@ -46,7 +47,8 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
   onOpenSettings = () => {},
   customAvatar = null,
   onScrollToDashboard,
-  onCatSpeak
+  onCatSpeak,
+  isSnowActive = false
 }) {
   const handleScrollToDashboard = () => {
     triggerHapticFeedback('selection');
@@ -64,10 +66,10 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
 
   const { phaseIndex, daysBreakdown } = eclipse;
 
-  // Calcolo streak di giorni consecutivi di dieta rispettata
+  // Calcolo streak di giorni consecutivi di dieta rispettata (reattivo anche al cambio di mezzanotte)
   const streakCount = useMemo(() => {
-    return getConsecutiveDietStreak(allLogs);
-  }, [allLogs]);
+    return getConsecutiveDietStreak(allLogs, todayStr);
+  }, [allLogs, todayStr]);
 
   // Pausa automatica animazioni infinite lunari quando la card è fuori schermo durante lo scroll
   const [cardViewportRef, isCardInViewport] = useInViewport(true);
@@ -185,9 +187,11 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
         marginBottom: '22px'
       }}>
         {/* PICCOLO BOX CON PALLA DEL CIRCO E NUMERO DI STREAK A SINISTRA (STILE BOX DASHBOARD) */}
-        <button
-          type="button"
-          onClick={handleScrollToDashboard}
+        <div style={{ position: 'relative', display: 'inline-flex' }}>
+          <SnowCap active={isSnowActive} variant="compact" />
+          <button
+            type="button"
+            onClick={handleScrollToDashboard}
           title={`Vai alla Dashboard (${streakCount} ${streakCount === 1 ? 'giorno consecutivo' : 'giorni consecutivi'} di serie)`}
           aria-label={`Vai alla Dashboard: serie attuale ${streakCount} giorni consecutivi`}
           style={{
@@ -271,6 +275,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
             {streakCount}
           </span>
         </button>
+        </div>
 
         {/* GRUPPO A DESTRA: ICONA PROFILO ASIA */}
         <div style={{ display: 'flex', alignItems: 'center', position: 'relative', zIndex: 10 }}>
@@ -295,6 +300,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
               position: 'relative'
             }}
           >
+            <SnowCap active={isSnowActive} variant="mini" />
             <div style={{
               width: '46px',
               height: '46px',
@@ -318,7 +324,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
                 width={46}
                 height={46}
                 loading="eager"
-                fetchPriority="high"
+                {...{ fetchpriority: 'high' }}
                 decoding="async"
                 draggable={false}
                 style={{
@@ -363,9 +369,11 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
       {/* =========================================================
           2. SCHEDA LA TUA SETTIMANA (LUNA & SETTE GIORNI)
           ========================================================= */}
-      <div
-        ref={cardViewportRef}
-        className={`perf-contain-card${isCardInViewport ? '' : ' offscreen-anim-paused'}`}
+      <div style={{ position: 'relative', width: '100%' }}>
+        <SnowCap active={isSnowActive} variant="wide-a" />
+        <div
+          ref={cardViewportRef}
+          className={`perf-contain-card${isCardInViewport ? '' : ' offscreen-anim-paused'}`}
         style={{
           width: '100%',
           minHeight: '418px',
@@ -492,6 +500,15 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
               onCatSpeak(getUIElementExplanation('dashboard_moon_eclipse'));
             }
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              triggerHapticFeedback('selection');
+              if (onCatSpeak) {
+                onCatSpeak(getUIElementExplanation('dashboard_moon_eclipse'));
+              }
+            }
+          }}
           style={{
             position: 'relative',
             zIndex: 1,
@@ -541,7 +558,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
                 width={185}
                 height={185}
                 loading={isActive || isNeighbor ? 'eager' : 'lazy'}
-                fetchPriority={isActive ? 'high' : 'auto'}
+                {...{ fetchpriority: isActive ? 'high' : 'auto' }}
                 decoding="async"
                 draggable={false}
                 style={{
@@ -598,6 +615,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
             cursor: 'default'
           }}>
           {/* Livello 1: Texture cielo stellato scurita (zero filter:blur) */}
+          <SnowCap active={isSnowActive} variant="strip" />
           <div
             style={{
               position: 'absolute',
@@ -779,6 +797,7 @@ const ButtonMoonEclipse = React.memo(function ButtonMoonEclipse({
             );
           })}
         </div>
+      </div>
       </div>
 
       {/* ANIMAZIONI DI FLUTTUAZIONE LUNA & OGGETTI */}

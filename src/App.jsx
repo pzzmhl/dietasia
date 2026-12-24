@@ -9,6 +9,12 @@ import FloatingJumpingMouse from './components/FloatingJumpingMouse';
 import FloatingWybie from './components/FloatingWybie';
 import BobinskyWorkoutCard from './components/BobinskyWorkoutCard';
 import CoralineDivider from './components/CoralineDivider';
+import SnowfallOverlay from './components/SnowfallOverlay';
+import {
+  isWinterSnowEventActive,
+  getSnowModePreference,
+  setSnowModePreference
+} from './utils/seasonalEvents';
 
 // Code-splitting dei modali condizionali: riduce il parsing JS e la decodifica immagini al primo frame
 const SecretSettingsModal = lazy(() => import('./components/SecretSettingsModal'));
@@ -16,11 +22,11 @@ const CatModal = lazy(() => import('./components/CatModal'));
 const StoryEventModal = lazy(() => import('./components/StoryEventModal'));
 const DailyCatGreetingModal = lazy(() => import('./components/DailyCatGreetingModal'));
 const UpdateAvailableModal = lazy(() => import('./components/UpdateAvailableModal'));
+const MonthlyLetterModal = lazy(() => import('./components/MonthlyLetterModal'));
 import { checkForAppUpdates, notifyOtaAppReady } from './utils/updateChecker';
 import { 
   scheduleDailyReminder,
-  sendWybieStreakNotification,
-  sendOtherMotherKeysDepletedNotification,
+  subscribeNotificationActions,
   initNotificationChannels
 } from './utils/notifications';
 import { triggerHapticFeedback, hapticLight } from './utils/haptics';
@@ -47,8 +53,11 @@ import {
   getConsecutiveDietStreak,
   getWorkoutLogs,
   saveWorkoutLog,
+  getWeeklyWorkoutGoal,
+  saveWeeklyWorkoutGoal,
   exportFullCloudBackupPayload,
   restoreFullCloudBackupPayload,
+  mergeAndRestoreCloudBackup,
   getCustomAvatar,
   saveCustomAvatar
 } from './utils/storage';
@@ -56,13 +65,19 @@ import {
   isSupabaseConfigured,
   getSupabaseUser,
   downloadBackupFromSupabase,
+  markCloudBackupSyncedAt,
   triggerDebouncedCloudSync 
 } from './services/supabase';
 import { 
   initSyncQueueListeners, 
   triggerQueueFlush, 
-  getPendingSyncCount 
+  getPendingSyncCount,
+  enqueueSyncOperation
 } from './utils/syncQueue.js';
+import {
+  getPendingAutoMonthlyLetter,
+  markMonthlyLetterSeen
+} from './utils/monthlyLetter.js';
 import { STORAGE_KEYS } from './constants/storageKeys.js';
 
 // Lazy loading dinamico del database citazioni (207 KB):
@@ -137,6 +152,25 @@ export default function App() {
       return 4;
     }
   });
+  const [weeklyWorkoutGoal, setWeeklyWorkoutGoal] = useState(() => getWeeklyWorkoutGoal());
+
+  // Modalità Neve stagionale (24 Dicembre – 10 Gennaio)
+  const [snowModeEnabled, setSnowModeEnabled] = useState(() => getSnowModePreference());
+  const isSnowEventWindow = useMemo(() => isWinterSnowEventActive(todayStr), [todayStr]);
+  const isSnowActive = isSnowEventWindow && snowModeEnabled;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    document.body.classList.toggle('snow-mode-active', isSnowActive);
+    return () => {
+      document.body.classList.remove('snow-mode-active');
+    };
+  }, [isSnowActive]);
+
+  const handleToggleSnowMode = useCallback((enabled) => {
+    setSnowModeEnabled(enabled);
+    setSnowModePreference(enabled);
+  }, []);
 
   const wybieWorkoutTimerRef = useRef(null);
 
@@ -254,6 +288,34 @@ export default function App() {
   // Modal Notifica Aggiornamento Disponibile via GitHub Releases
   const [updateAvailableInfo, setUpdateAvailableInfo] = useState(null);
 
+  // Modal "La Lettera del Gatto" (Riepilogo Mensile)
+  const [monthlyLetterState, setMonthlyLetterState] = useState({
+    isOpen: false,
+    year: displayYear,
+    month: displayMonth
+  });
+  const autoLetterCheckedRef = useRef(false);
+
+  const handleOpenMonthlyLetter = useCallback((yearArg, monthArg) => {
+    setMonthlyLetterState({
+      isOpen: true,
+      year: typeof yearArg === 'number' ? yearArg : displayYear,
+      month: typeof monthArg === 'number' ? monthArg : displayMonth
+    });
+  }, [displayYear, displayMonth]);
+
+  const handleCloseMonthlyLetter = useCallback(() => {
+    setMonthlyLetterState((prev) => ({ ...prev, isOpen: false }));
+  }, []);
+
+  const handleChangeMonthlyLetterMonth = useCallback((yearArg, monthArg) => {
+    setMonthlyLetterState({
+      isOpen: true,
+      year: yearArg,
+      month: monthArg
+    });
+  }, []);
+
   const handleOpenSettings = useCallback((tab = 'settings') => {
     setSettingsTab(tab);
     setIsSettingsOpen(true);
@@ -294,24 +356,41 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_KEYS.KEYS_PER_MONTH, String(newCount));
     } catch (e) {}
+    enqueueSyncOperation({
+      type: 'preferences',
+      key: 'keys_per_month',
+      payload: { keysPerMonth: newCount }
+    });
+    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+  }, []);
+
+  const handleChangeWeeklyWorkoutGoal = useCallback((newGoal) => {
+    const saved = saveWeeklyWorkoutGoal(newGoal);
+    setWeeklyWorkoutGoal(saved);
     triggerDebouncedCloudSync(exportFullCloudBackupPayload);
   }, []);
 
   const handleRestoreSuccess = useCallback(() => {
-    setAllLogs(getAllLogs());
+    const freshLogs = getAllLogs();
+    setAllLogs(freshLogs);
     setWorkoutLogs(getWorkoutLogs());
     setCustomAvatar(getCustomAvatar());
+    setWeeklyWorkoutGoal(getWeeklyWorkoutGoal());
     try {
       const k = Number(localStorage.getItem(STORAGE_KEYS.KEYS_PER_MONTH)) || 4;
       setKeysPerMonth(k);
     } catch (e) {}
-  }, []);
+    const todayLog = freshLogs[todayStr];
+    const loggedToday = !!(todayLog && todayLog.dietState && todayLog.dietState !== 'neutral');
+    scheduleDailyReminder(undefined, loggedToday, { allLogs: freshLogs });
+  }, [todayStr]);
 
-  // Riferimento sempre fresco per intercettare il tasto/gesto Indietro nativo di Android
+  // Riferimento sempre fresco per intercettare il tasto/gesto Indietro nativo di Android ed Escape
   const activeModalsRef = useRef({
     update: false,
     workout: false,
     settings: false,
+    monthlyLetter: false,
     dailyGreeting: false,
     day: false,
     story: false,
@@ -322,13 +401,14 @@ export default function App() {
     update: !!updateAvailableInfo,
     workout: workoutModalState.isOpen,
     settings: isSettingsOpen,
+    monthlyLetter: monthlyLetterState.isOpen,
     dailyGreeting: isDailyGreetingOpen,
     day: dayModalState.isOpen,
     story: storyModalState.isOpen,
     cat: catModalState.isOpen
   };
 
-  // Gestione nativa del tasto indietro Android e ciclo di vita app (Lifecycle & Batteria)
+  // Gestione nativa del tasto indietro Android, tasto Escape e ciclo di vita app (Lifecycle & Batteria)
   const dismissGreetingRef = useRef(handleDismissDailyGreeting);
   dismissGreetingRef.current = handleDismissDailyGreeting;
 
@@ -337,25 +417,43 @@ export default function App() {
     let backListener = null;
     let appStateListener = null;
 
+    const closeTopModal = () => {
+      const { update, workout, settings, monthlyLetter, dailyGreeting, day, story, cat } = activeModalsRef.current;
+      if (update) {
+        setUpdateAvailableInfo(null);
+      } else if (cat) {
+        setCatModalState((prev) => ({ ...prev, isOpen: false }));
+      } else if (story) {
+        setStoryModalState((prev) => ({ ...prev, isOpen: false }));
+      } else if (monthlyLetter) {
+        setMonthlyLetterState((prev) => ({ ...prev, isOpen: false }));
+      } else if (workout) {
+        setWorkoutModalState({ isOpen: false, dateStr: null });
+      } else if (settings) {
+        setIsSettingsOpen(false);
+      } else if (dailyGreeting) {
+        dismissGreetingRef.current();
+      } else if (day) {
+        setDayModalState({ isOpen: false, dateStr: null });
+      } else {
+        return false;
+      }
+      return true;
+    };
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        closeTopModal();
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', handleKeyDown);
+    }
+
     const registerNativeHandlers = async () => {
       try {
         const backHandle = await CapApp.addListener('backButton', () => {
-          const { update, workout, settings, dailyGreeting, day, story, cat } = activeModalsRef.current;
-          if (update) {
-            setUpdateAvailableInfo(null);
-          } else if (workout) {
-            setWorkoutModalState({ isOpen: false, dateStr: null });
-          } else if (settings) {
-            setIsSettingsOpen(false);
-          } else if (dailyGreeting) {
-            dismissGreetingRef.current();
-          } else if (day) {
-            setDayModalState({ isOpen: false, dateStr: null });
-          } else if (story) {
-            setStoryModalState((prev) => ({ ...prev, isOpen: false }));
-          } else if (cat) {
-            setCatModalState((prev) => ({ ...prev, isOpen: false }));
-          } else {
+          if (!closeTopModal()) {
             // Se nessun pop-up è aperto, minimizza/esce dall'app in modo pulito
             CapApp.exitApp();
           }
@@ -368,12 +466,13 @@ export default function App() {
 
         // Quando l'app va in background su Android, sospende l'audio per preservare la batteria
         // e al ritorno in primo piano riprende SOLO se l'utente non aveva messo la musica in muto
+        // né aperto un portale esterno (Spotify/YouTube)
         const stateHandle = await CapApp.addListener('appStateChange', ({ isActive }) => {
           if (!isActive) {
             pauseMusicImmediately();
           } else {
             if (isMusicEnabled()) {
-              playMusicWithFadeIn();
+              playMusicWithFadeIn({ fromLifecycle: true });
             }
             // Verifica transizione mezzanotte se l'app è rimasta aperta in background
             const freshToday = getTodayDateString();
@@ -410,6 +509,9 @@ export default function App() {
 
     return () => {
       isDisposed = true;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('keydown', handleKeyDown);
+      }
       document.removeEventListener('visibilitychange', handleVisibility);
       if (backListener && backListener.remove) {
         backListener.remove();
@@ -434,25 +536,25 @@ export default function App() {
         const user = await getSupabaseUser();
         if (!user) return;
 
+        const localLastTime = localStorage.getItem(STORAGE_KEYS.LAST_CLOUD_BACKUP_TIME) || '';
         const cloudRes = await downloadBackupFromSupabase();
         if (cloudRes && cloudRes.data) {
           const localLogs = getAllLogs();
           const localCount = Object.keys(localLogs).length;
-          const cloudLogs = cloudRes.data.logs || {};
-          const cloudCount = Object.keys(cloudLogs).length;
-
-          const localLastTime = localStorage.getItem(STORAGE_KEYS.LAST_CLOUD_BACKUP_TIME) || '';
           const pendingCount = getPendingSyncCount();
-          const shouldRestore = pendingCount === 0 && (localCount === 0 || (cloudRes.updatedAt && cloudRes.updatedAt > localLastTime && cloudCount >= localCount));
+          const isCloudNewer = Boolean(cloudRes.updatedAt && cloudRes.updatedAt > localLastTime);
+          const shouldMerge = pendingCount === 0 && (localCount === 0 || isCloudNewer);
 
-          if (shouldRestore) {
-            const restored = restoreFullCloudBackupPayload(cloudRes.data);
-            if (restored && restored.success) {
-              setAllLogs(restored.logs);
-              setWorkoutLogs(restored.workoutLogs);
-              if (restored.keysPerMonth) setKeysPerMonth(restored.keysPerMonth);
-              if (restored.profileAvatar) setCustomAvatar(restored.profileAvatar);
+          if (shouldMerge) {
+            const merged = mergeAndRestoreCloudBackup(cloudRes.data, { preferCloudOnConflict: true });
+            if (merged && merged.success) {
+              setAllLogs(merged.logs);
+              setWorkoutLogs(merged.workoutLogs);
+              if (merged.keysPerMonth) setKeysPerMonth(merged.keysPerMonth);
+              if (merged.weeklyWorkoutGoal) setWeeklyWorkoutGoal(merged.weeklyWorkoutGoal);
+              if (merged.profileAvatar) setCustomAvatar(merged.profileAvatar);
             }
+            markCloudBackupSyncedAt(cloudRes.updatedAt);
           }
         }
       } catch (err) {
@@ -573,11 +675,91 @@ export default function App() {
     initNotificationChannels();
   }, []);
 
-  // Pianifica o aggiorna la notifica quotidiana rispettando l'orario e lo stato scelto nelle Opzioni:
-  // Se oggi è già segnato, la notifica per oggi viene evitata e programmata per domani!
+  // Pianifica o aggiorna la coda rolling a 7 giorni (serale + recupero gentile mattutino):
+  // Appena oggi o ieri vengono compilati, i relativi promemoria vengono rimossi automaticamente.
   useEffect(() => {
-    scheduleDailyReminder(undefined, isTodayAlreadyLogged);
-  }, [isTodayAlreadyLogged]);
+    scheduleDailyReminder(undefined, isTodayAlreadyLogged, { allLogs });
+  }, [isTodayAlreadyLogged, allLogs, todayStr]);
+
+  // Ref sempre fresco per gestire le azioni 1-tap eseguite dalla tendina notifiche Android
+  const notificationActionRef = useRef(null);
+  notificationActionRef.current = ({ actionId, targetDate }) => {
+    const validTarget = (typeof targetDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(targetDate) && targetDate <= todayStr)
+      ? targetDate
+      : todayStr;
+
+    if (actionId === 'log_success') {
+      saveDayLog(validTarget, { dietState: 'success' });
+      const updated = getAllLogs();
+      setAllLogs(updated);
+      triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+      setIsDailyGreetingOpen(false);
+      triggerHapticFeedback('success');
+      handleCatSpeak(
+        validTarget === todayStr
+          ? '✦ Segnato da notifica: Pietra Verde per oggi!'
+          : `✦ Segnato da notifica: Pietra Verde per il ${validTarget.slice(8, 10)}/${validTarget.slice(5, 7)}!`
+      );
+      return;
+    }
+
+    if (actionId === 'log_key') {
+      const [y, m] = validTarget.split('-').map(Number);
+      const usedInMonth = getMonthUsedKeys(allLogs, y, m - 1);
+      const alreadyKey = allLogs[validTarget]?.dietState === 'cheat_key';
+      if (!alreadyKey && usedInMonth >= keysPerMonth) {
+        setIsDailyGreetingOpen(false);
+        setDayModalState({ isOpen: true, dateStr: validTarget });
+        handleCatSpeak('Le chiavi del mese sono già state usate: scegli come segnare la giornata.');
+        return;
+      }
+      saveDayLog(validTarget, { dietState: 'cheat_key' });
+      const updated = getAllLogs();
+      setAllLogs(updated);
+      triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+      setIsDailyGreetingOpen(false);
+      triggerHapticFeedback('key');
+      handleCatSpeak('🗝️ Chiave della Libertà custodita da notifica!');
+      return;
+    }
+
+    if (actionId === 'open_diary' || actionId === 'tap') {
+      const entry = allLogs[validTarget];
+      const isUnmarked = !entry || !entry.dietState || entry.dietState === 'neutral';
+      if (isUnmarked) {
+        setIsDailyGreetingOpen(false);
+        setDayModalState({ isOpen: true, dateStr: validTarget });
+      }
+    }
+  };
+
+  useEffect(() => {
+    return subscribeNotificationActions((payload) => {
+      if (notificationActionRef.current) {
+        notificationActionRef.current(payload);
+      }
+    });
+  }, []);
+
+  // Apertura automatica della "Lettera del Gatto" alla chiusura del mese precedente (1 volta per mese)
+  useEffect(() => {
+    if (isDailyGreetingOpen || autoLetterCheckedRef.current) return undefined;
+    const pending = getPendingAutoMonthlyLetter(allLogs, workoutLogs, todayStr);
+    if (!pending) {
+      autoLetterCheckedRef.current = true;
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      autoLetterCheckedRef.current = true;
+      markMonthlyLetterSeen(pending.monthKey);
+      setMonthlyLetterState({
+        isOpen: true,
+        year: pending.year,
+        month: pending.month
+      });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [isDailyGreetingOpen, allLogs, workoutLogs, todayStr]);
 
   // Selezione esito dal pop-up o dalla dashboard ottimizzata
   const handleSelectStatusFromModal = useCallback(async (newStatus, optionalDateStr = null) => {
@@ -608,8 +790,7 @@ export default function App() {
       const isNowLastKey = !wasAlreadyKey && (keysLeftInTargetMonth - 1 <= 0);
 
       if (isNowLastKey) {
-        // NOTIFICA 2: Chiavi mensili esaurite (L'Altra Madre vorrebbe un copione perfetto)
-        sendOtherMotherKeysDepletedNotification();
+        // Evento speciale in-app: chiavi mensili esaurite (niente notifica doppione in foreground)
         if (modalOpenTimerRef.current) clearTimeout(modalOpenTimerRef.current);
         modalOpenTimerRef.current = setTimeout(() => {
           setStoryModalState({
@@ -652,7 +833,6 @@ export default function App() {
         } catch (e) {}
 
         recordWybieSpokenToday(todayStr);
-        sendWybieStreakNotification(newStreak);
         if (modalOpenTimerRef.current) clearTimeout(modalOpenTimerRef.current);
         modalOpenTimerRef.current = setTimeout(() => {
           if (typeof window !== 'undefined') {
@@ -712,6 +892,8 @@ export default function App() {
 
   return (
     <>
+      <SnowfallOverlay active={isSnowActive} />
+
       {/* SFONDO GLOBALE NOTTURNO STELLATO CON PUNTI LUCE SOFFUSI (GPU COMPOSITED, ZERO BLUR SHADER) */}
       <div
         aria-hidden="true"
@@ -783,6 +965,7 @@ export default function App() {
             customAvatar={customAvatar}
             onScrollToDashboard={handleScrollToDashboard}
             onCatSpeak={handleCatSpeak}
+            isSnowActive={isSnowActive}
           />
         </div>
 
@@ -793,6 +976,8 @@ export default function App() {
           todayStr={todayStr} 
           workoutLogs={workoutLogs}
           onSaveWorkout={handleSaveWorkout}
+          isSnowActive={isSnowActive}
+          weeklyWorkoutGoal={weeklyWorkoutGoal}
         />
 
         {/* 3. IL CALENDARIO: GRIGLIA MENSILE */}
@@ -810,6 +995,8 @@ export default function App() {
           onCatSpeak={handleCatSpeak}
           workoutModalState={workoutModalState}
           onWorkoutModalStateChange={setWorkoutModalState}
+          isSnowActive={isSnowActive}
+          weeklyWorkoutGoal={weeklyWorkoutGoal}
         />
 
         {/* SECONDA LINEA DI DEMARCAZIONE IN STILE CORALINE: SCARAFAGGIO-BOTTONE VIOLA */}
@@ -824,6 +1011,9 @@ export default function App() {
           workoutLogs={workoutLogs}
           keysPerMonth={keysPerMonth}
           onCatSpeak={handleCatSpeak}
+          isSnowActive={isSnowActive}
+          weeklyWorkoutGoal={weeklyWorkoutGoal}
+          onOpenMonthlyLetter={handleOpenMonthlyLetter}
         />
 
         {/* 3. TERZA LINEA DI DEMARCAZIONE IN STILE CORALINE: INSETTO-ARMADIO ARANCIO */}
@@ -833,7 +1023,7 @@ export default function App() {
 
         {/* 5. LA PORTICINA SEGRETA DELL'ALTRO MONDO (PORTALE SPOTIFY) */}
         <div style={{ position: 'relative', zIndex: 10 }}>
-          <SecretDoor />
+          <SecretDoor onOpenSettings={() => handleOpenSettings('settings')} />
         </div>
 
         {/* 6. DEDICA NELLA NOTTE STELLATA */}
@@ -843,10 +1033,11 @@ export default function App() {
       <FloatingJumpingMouse
         unmarkedDays={unmarkedDays}
         isDailyGreetingOpen={isDailyGreetingOpen}
+        todayStr={todayStr}
       />
 
       {/* WYBIE LOVAT FLOTTANTE IN BASSO A SINISTRA CON NUVOLETTA SPECCHIATA VERSO L'INTERNO */}
-      <FloatingWybie isDailyGreetingOpen={isDailyGreetingOpen} />
+      <FloatingWybie isDailyGreetingOpen={isDailyGreetingOpen} todayStr={todayStr} />
 
       {/* GATTO NERO GRANDINO FLOTTANTE IN BASSO A DESTRA CON NUVOLETTA POKÉMON/CORALINE */}
       <div
@@ -1021,7 +1212,7 @@ export default function App() {
             width={73}
             height={130}
             loading="eager"
-            fetchPriority="high"
+            {...{ fetchpriority: 'high' }}
             decoding="async"
             draggable={false}
             style={{
@@ -1072,6 +1263,7 @@ export default function App() {
       <DaySelectionModal
         isOpen={dayModalState.isOpen}
         dateStr={dayModalState.dateStr}
+        todayStr={todayStr}
         currentStatus={currentDayLog.dietState}
         remainingKeys={remainingKeysForModal}
         onSelectStatus={handleSelectStatusFromModal}
@@ -1095,6 +1287,7 @@ export default function App() {
         {storyModalState.isOpen && (
           <StoryEventModal
             isOpen={storyModalState.isOpen}
+            keysPerMonth={keysPerMonth}
             onClose={handleCloseStoryModal}
           />
         )}
@@ -1113,6 +1306,31 @@ export default function App() {
             onOpenDailyGreeting={handleOpenDailyGreetingPreview}
             customAvatar={customAvatar}
             onAvatarChange={handleAvatarChange}
+            isSnowEventWindow={isSnowEventWindow}
+            snowModeEnabled={snowModeEnabled}
+            onToggleSnowMode={handleToggleSnowMode}
+            weeklyWorkoutGoal={weeklyWorkoutGoal}
+            onChangeWeeklyWorkoutGoal={handleChangeWeeklyWorkoutGoal}
+            isTodayAlreadyLogged={isTodayAlreadyLogged}
+            onOpenMonthlyLetter={() => handleOpenMonthlyLetter(displayYear, displayMonth)}
+          />
+        )}
+      </Suspense>
+
+      {/* MODAL "LA LETTERA DEL GATTO" (RIEPILOGO MENSILE) */}
+      <Suspense fallback={null}>
+        {monthlyLetterState.isOpen && (
+          <MonthlyLetterModal
+            isOpen={monthlyLetterState.isOpen}
+            year={monthlyLetterState.year}
+            month={monthlyLetterState.month}
+            allLogs={allLogs}
+            workoutLogs={workoutLogs}
+            keysPerMonth={keysPerMonth}
+            todayStr={todayStr}
+            isSnowActive={isSnowActive}
+            onChangeMonth={handleChangeMonthlyLetterMonth}
+            onClose={handleCloseMonthlyLetter}
           />
         )}
       </Suspense>

@@ -172,7 +172,6 @@ const CoralineDivider = React.memo(function CoralineDivider({
         ref={dividerViewportRef}
         className={(!isDividerInViewport && !isWardrobeGuarding && !isHandShaking && !isBeetleEscaping && !isBeetleFadingIn) ? 'offscreen-anim-paused' : undefined}
         role="separator"
-        aria-hidden="true"
         style={{
           width: '100%',
           display: 'flex',
@@ -189,6 +188,7 @@ const CoralineDivider = React.memo(function CoralineDivider({
       >
         {/* Filo di cucitura sinistro */}
         <div
+          aria-hidden="true"
           style={{
             flex: 1,
             height: '1.5px',
@@ -271,6 +271,7 @@ const CoralineDivider = React.memo(function CoralineDivider({
 
         {/* Filo di cucitura destro */}
         <div
+          aria-hidden="true"
           style={{
             flex: 1,
             height: '1.5px',

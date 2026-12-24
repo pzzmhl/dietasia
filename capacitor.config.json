@@ -3,6 +3,10 @@
   "appName": "Coraline Tracker",
   "webDir": "dist",
   "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_coraline",
+      "iconColor": "#8be574"
+    },
     "CapacitorUpdater": {
       "autoUpdate": false,
       "statsUrl": "",

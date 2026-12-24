@@ -7,7 +7,7 @@ import { triggerHapticFeedback } from '../utils/haptics';
  * Modal Eventi Speciali della Storia di Coraline:
  * L'Altra Madre vorrebbe un copione rigido (chiavi mensili esaurite).
  */
-export default function StoryEventModal({ isOpen, onClose }) {
+export default function StoryEventModal({ isOpen, keysPerMonth = 4, onClose }) {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -164,7 +164,9 @@ export default function StoryEventModal({ isOpen, onClose }) {
               textShadow: '0 1px 2px rgba(0, 0, 0, 0.8)'
             }}
           >
-            "Le quattro chiavi di scorta hanno fatto il loro lavoro questo mese, Asia. L'Altra Madre vorrebbe che tutto fosse rigido, immutabile e finto, ma la tua forza vive nel mondo reale. Da qui in avanti non servono magie: basta la tua bussola quotidiana."
+            "{Math.max(1, Math.round(Number(keysPerMonth) || 4)) === 1
+              ? 'La tua chiave di scorta ha fatto il suo lavoro questo mese, Asia.'
+              : `Le tue ${Math.max(1, Math.round(Number(keysPerMonth) || 4))} chiavi di scorta hanno fatto il loro lavoro questo mese, Asia.`} L'Altra Madre vorrebbe che tutto fosse rigido, immutabile e finto, ma la tua forza vive nel mondo reale. Da qui in avanti non servono magie: basta la tua bussola quotidiana."
           </p>
         </div>
 

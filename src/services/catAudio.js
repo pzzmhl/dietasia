@@ -4,6 +4,8 @@
  * - Audio precaricato in memoria per garantire risposta immediata al tocco
  */
 
+import { isSfxEnabled } from './soundEffects.js';
+
 const CAT_AUDIO_SRC = '/audio/cat/cat-meow.mp3';
 
 let catAudioInstance = null;
@@ -26,7 +28,7 @@ function getCatAudio() {
  * Riproduce il verso ufficiale del Gatto Nero
  */
 function playCatMeow(volume = 0.90) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isSfxEnabled()) return;
   const audio = getCatAudio();
   if (!audio) return;
 

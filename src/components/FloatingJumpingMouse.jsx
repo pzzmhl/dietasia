@@ -16,12 +16,18 @@ import { STORAGE_KEYS } from '../constants/storageKeys.js';
  */
 const FloatingJumpingMouse = React.memo(function FloatingJumpingMouse({
   unmarkedDays = [],
-  isDailyGreetingOpen = false
+  isDailyGreetingOpen = false,
+  todayStr: propTodayStr
 }) {
+  const resolveTodayStr = () => {
+    if (propTodayStr && /^\d{4}-\d{2}-\d{2}$/.test(propTodayStr)) return propTodayStr;
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+  const todayStr = resolveTodayStr();
+
   const [isDismissed, setIsDismissed] = useState(() => {
     try {
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       const dismissedDate = localStorage.getItem(STORAGE_KEYS.MOUSE_NOTICE_DISMISSED_DATE);
       return dismissedDate === todayStr;
     } catch (e) {
@@ -42,6 +48,21 @@ const FloatingJumpingMouse = React.memo(function FloatingJumpingMouse({
   });
   const hasPlayedEntranceSoundRef = useRef(false);
   const testTimerRef = useRef(null);
+  const prevTodayRef = useRef(todayStr);
+
+  // Aggiorna automaticamente lo stato di chiusura al cambio giorno (mezzanotte)
+  useEffect(() => {
+    if (prevTodayRef.current !== todayStr) {
+      prevTodayRef.current = todayStr;
+      hasPlayedEntranceSoundRef.current = false;
+      try {
+        const dismissedDate = localStorage.getItem(STORAGE_KEYS.MOUSE_NOTICE_DISMISSED_DATE);
+        setIsDismissed(dismissedDate === todayStr);
+      } catch (e) {
+        setIsDismissed(false);
+      }
+    }
+  }, [todayStr]);
 
   // Ascolta l'evento di test manuale per provare l'animazione e la trombetta
   useEffect(() => {
@@ -76,9 +97,6 @@ const FloatingJumpingMouse = React.memo(function FloatingJumpingMouse({
       }
     };
   }, []);
-
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
   const sampleDays = ['2026-10-30', '2026-10-31'];
   const effectiveDays = (Array.isArray(unmarkedDays) && unmarkedDays.length > 0)

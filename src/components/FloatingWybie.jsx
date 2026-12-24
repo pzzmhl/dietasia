@@ -18,11 +18,24 @@ import {
  * - Appare sia sui traguardi e allenamenti sia a sorpresa nei giorni randomici con frasi dolci
  * - Toccandolo passa alla frase successiva e resetta il timer di chiusura
  */
-export default function FloatingWybie({ isDailyGreetingOpen = false }) {
+export default function FloatingWybie({ isDailyGreetingOpen = false, todayStr: propTodayStr }) {
   const [isVisible, setIsVisible] = useState(false);
   const [activeQuote, setActiveQuote] = useState(ALL_WYBIE_QUOTES[0]);
   const quoteIndexRef = useRef(0);
   const autoDismissTimerRef = useRef(null);
+  const todayStrRef = useRef(propTodayStr);
+  const greetingOpenRef = useRef(isDailyGreetingOpen);
+
+  const getEffectiveTodayStr = () => {
+    if (todayStrRef.current && /^\d{4}-\d{2}-\d{2}$/.test(todayStrRef.current)) {
+      return todayStrRef.current;
+    }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+
+  todayStrRef.current = propTodayStr;
+  greetingOpenRef.current = isDailyGreetingOpen;
 
   const resetAutoDismiss = () => {
     if (autoDismissTimerRef.current) {
@@ -62,37 +75,42 @@ export default function FloatingWybie({ isDailyGreetingOpen = false }) {
     }
   }, [isDailyGreetingOpen, isVisible]);
 
-  // 1. Apparizione spontanea a giorni alterni (mai per due giorni consecutivi e MAI se c'è la schermata iniziale!)
+  // 1. Apparizione spontanea a giorni alterni (ritardata per dare priorità ai traguardi streak/allenamento!)
   useEffect(() => {
     if (isDailyGreetingOpen) return;
 
-    const now = new Date();
-    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayStr = getEffectiveTodayStr();
     
     // Regola dei giorni alterni: parla solo se oggi può parlare (almeno 1 giorno di silenzio trascorso)
     if (canWybieSpeakToday(todayStr)) {
       const timer = setTimeout(() => {
+        if (greetingOpenRef.current || !canWybieSpeakToday(getEffectiveTodayStr())) return;
         const spontaneousQuote = getRandomWybieQuote('spontaneous');
         setActiveQuote(spontaneousQuote);
         setIsVisible(true);
         resetAutoDismiss();
-        recordWybieSpokenToday(todayStr);
-      }, 7000); // Compare solo dopo 7 secondi di permanenza attiva nel diario
+        recordWybieSpokenToday(getEffectiveTodayStr());
+      }, 11000); // Lascia spazio prioritario ad azioni/traguardi all'apertura
 
       return () => clearTimeout(timer);
     }
-  }, [isDailyGreetingOpen]);
+  }, [isDailyGreetingOpen, propTodayStr]);
 
   // 2. Ascolto per eventi di traguardo streak, azioni o test manuale
   useEffect(() => {
     const handleTrigger = (e) => {
-      const now = new Date();
-      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-      const isManualTest = e?.type === 'test-wybie-modal' || e?.type === 'trigger-wybie' || Boolean(e?.detail?.isManualTest);
+      const todayStr = getEffectiveTodayStr();
+      const isManualTest = e?.type === 'test-wybie-modal' || Boolean(e?.detail?.isManualTest);
+      const isPriorityEvent = e?.detail?.streak !== undefined || e?.detail?.type === 'workout';
 
-      // Se è un evento automatico (non test manuale), rispetta rigorosamente la regola dei giorni alterni!
-      if (!isManualTest && !canWybieSpeakToday(todayStr)) {
-        return; // Ha già parlato ieri: oggi rimane in silenzio
+      if (!isManualTest && greetingOpenRef.current) {
+        return;
+      }
+
+      // Gli eventi prioritari (traguardo streak / allenamento) possono celebrare anche se Wybie
+      // si era mostrato spontaneamente prima nella stessa sessione; gli altri rispettano giorni alterni.
+      if (!isManualTest && !isPriorityEvent && !canWybieSpeakToday(todayStr)) {
+        return;
       }
 
       const streak = e?.detail?.streak;

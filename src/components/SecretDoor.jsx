@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import secretDoorImg from '../assets/secret-door.webp';
 import { triggerHapticFeedback } from '../utils/haptics';
 import { openNextDoorPortal } from '../utils/doorPortalLogic';
-import { stopMusicWithFadeOut } from '../services/backgroundMusic';
+import { pauseMusicForExternalPortal } from '../services/backgroundMusic';
 
 /**
  * La Porticina Segreta di Coraline (Portale Musicale e Video dell'Altro Mondo)
@@ -83,8 +83,8 @@ export default function SecretDoor({ onLongPress, onOpenSettings }) {
     triggerHapticFeedback('key');
     setIsUnlocking(true);
 
-    // Sfuma la musica d'atmosfera locale prima di aprire il portale esterno
-    stopMusicWithFadeOut();
+    // Sfuma la musica d'atmosfera locale e impedisce la ripresa automatica finché l'utente non la riattiva
+    pauseMusicForExternalPortal();
 
     // Estrae dalla Weighted Shuffle Bag (6:3) e apre direttamente Playlist o Video YouTube
     openNextDoorPortal();

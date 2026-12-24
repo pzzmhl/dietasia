@@ -14,6 +14,10 @@ create table if not exists public.user_backups (
   updated_at timestamptz default now()
 );
 
+-- Opzionale (consigliato): limite massimo dimensione payload (~2 MB) per defense-in-depth
+-- alter table public.user_backups
+--   add constraint user_backups_size_limit check (pg_column_size(backup_data) < 2097152);
+
 -- 2. Abilita la sicurezza a livello di riga (Row Level Security - RLS)
 alter table public.user_backups enable row level security;
 

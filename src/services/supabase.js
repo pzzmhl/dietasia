@@ -217,14 +217,21 @@ export async function downloadBackupFromSupabase() {
     throw new Error('I dati del backup cloud sono vuoti o non validi.');
   }
 
-  try {
-    localStorage.setItem(STORAGE_KEYS.LAST_CLOUD_BACKUP_TIME, data.updated_at);
-  } catch (e) {}
-
   return {
     data: data.backup_data,
     updatedAt: data.updated_at
   };
+}
+
+/**
+ * Aggiorna il timestamp locale dell'ultimo backup cloud allineato.
+ * Separato da downloadBackupFromSupabase() per consentire confronti affidabili prima della scrittura.
+ */
+export function markCloudBackupSyncedAt(isoStr) {
+  if (!isoStr || typeof isoStr !== 'string') return;
+  try {
+    localStorage.setItem(STORAGE_KEYS.LAST_CLOUD_BACKUP_TIME, isoStr);
+  } catch (e) {}
 }
 
 /**

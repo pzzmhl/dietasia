@@ -24,6 +24,7 @@ import {
 export default function DaySelectionModal({ 
   isOpen, 
   dateStr, 
+  todayStr: propTodayStr,
   currentStatus = 'neutral', 
   remainingKeys = 0,
   onSelectStatus, 
@@ -66,8 +67,12 @@ export default function DaySelectionModal({
     onClose();
   };
 
-  const now = new Date();
-  const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayStr = (propTodayStr && /^\d{4}-\d{2}-\d{2}$/.test(propTodayStr))
+    ? propTodayStr
+    : (() => {
+        const now = new Date();
+        return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      })();
   if (!isOpen || !dateStr || dateStr > todayStr) return null;
 
   // La chiave è utilizzabile se ce ne sono disponibili o se è già stata assegnata a questo giorno

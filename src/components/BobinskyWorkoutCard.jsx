@@ -1,9 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import bobinskyImg from '../assets/bobinsky-training.webp';
 import circusBg from '../assets/bobinsky-circus-bg.webp';
 import { hapticSuccess, hapticLight } from '../utils/haptics';
-import { saveWorkoutLog } from '../utils/storage';
+import { saveWorkoutLog, getWeeklyWorkoutProgress } from '../utils/storage';
 import { useInViewport } from '../hooks/useInViewport.js';
+import SnowCap from './SnowCap';
 
 /**
  * Scheda Giornaliera di Allenamento del Grande Bobinsky:
@@ -15,7 +16,9 @@ import { useInViewport } from '../hooks/useInViewport.js';
 const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({ 
   todayStr,
   workoutLogs: propWorkoutLogs,
-  onSaveWorkout
+  onSaveWorkout,
+  isSnowActive = false,
+  weeklyWorkoutGoal = 3
 }) {
   const isSubmittingRef = useRef(false);
   const submitUnlockTimerRef = useRef(null);
@@ -25,6 +28,10 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
 
   const workoutLogs = propWorkoutLogs || {};
   const todayStatus = workoutLogs[todayStr] || null;
+  const weeklyProgress = useMemo(
+    () => getWeeklyWorkoutProgress(workoutLogs, todayStr, weeklyWorkoutGoal),
+    [workoutLogs, todayStr, weeklyWorkoutGoal]
+  );
 
   // Se la giornata odierna è già stata registrata in passato, la card non compare
   const [isDismissed, setIsDismissed] = useState(() => {
@@ -87,13 +94,13 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
     };
   }, []);
 
-  // Formatta data odierna in italiano senza accenti su "i" (es. "Lunedi 2 Novembre")
+  // Formatta data odierna in italiano con accenti corretti (es. "Giovedì 24 Dicembre")
   const formatItalianDate = (dStr) => {
     if (!dStr) return '';
     try {
       const [y, m, d] = dStr.split('-').map(Number);
       const date = new Date(y, m - 1, d, 12, 0, 0);
-      const daysOfWeek = ['Domenica', 'Lunedi', 'Martedi', 'Mercoledi', 'Giovedi', 'Venerdi', 'Sabato'];
+      const daysOfWeek = ['Domenica', 'Lunedì', 'Martedì', 'Mercoledì', 'Giovedì', 'Venerdì', 'Sabato'];
       const months = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
       const dayName = daysOfWeek[date.getDay()];
       const monthName = months[m - 1];
@@ -184,30 +191,31 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
         pointerEvents: isFadingOut ? 'none' : 'auto'
       }}
     >
-      <div style={{ overflow: 'hidden', minHeight: 0 }}>
-        <div
-          ref={cardViewportRef}
-          role="region"
-          aria-label="Avviso Allenamento Bobinsky"
-          className={`stitched-card perf-contain-card${isCardInViewport ? '' : ' offscreen-anim-paused'}`}
-          style={{
-            width: '100%',
-            marginBottom: '16px',
-            borderRadius: '20px',
-            background: 'rgba(5, 17, 30, 0.92)',
-            border: `2px dashed ${bobinskyColor}`,
-            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.8), 0 0 16px rgba(141, 109, 82, 0.28), inset 0 0 15px rgba(141, 109, 82, 0.15)',
-            padding: '18px 16px 18px 14px',
-            boxSizing: 'border-box',
-            position: 'relative',
-            overflow: 'hidden',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '16px',
-            touchAction: 'manipulation',
-            animation: 'bobinskyNoticeEnter 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
-          }}
-        >
+      <div style={{ overflow: 'hidden', minHeight: 0, paddingTop: isSnowActive ? '7px' : 0 }}>
+        <div style={{ position: 'relative', width: '100%', marginBottom: '16px' }}>
+          <SnowCap active={isSnowActive} variant="bobinsky" />
+          <div
+            ref={cardViewportRef}
+            role="region"
+            aria-label="Avviso Allenamento Bobinsky"
+            className={`stitched-card perf-contain-card${isCardInViewport ? '' : ' offscreen-anim-paused'}`}
+            style={{
+              width: '100%',
+              borderRadius: '20px',
+              background: 'rgba(5, 17, 30, 0.92)',
+              border: `2px dashed ${bobinskyColor}`,
+              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.8), 0 0 16px rgba(141, 109, 82, 0.28), inset 0 0 15px rgba(141, 109, 82, 0.15)',
+              padding: '18px 16px 18px 14px',
+              boxSizing: 'border-box',
+              position: 'relative',
+              overflow: 'hidden',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '16px',
+              touchAction: 'manipulation',
+              animation: 'bobinskyNoticeEnter 0.25s cubic-bezier(0.16, 1, 0.3, 1)'
+            }}
+          >
       {/* SFONDO CIRCO DI TOPI DI BOBINSKY */}
       <div
         style={{
@@ -405,6 +413,58 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
             <span>No</span>
           </button>
         </div>
+
+        {/* Obiettivo settimanale allenamenti (Bobinsky) */}
+        <div style={{
+          marginTop: '10px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap'
+        }}>
+          <div
+            aria-hidden="true"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+          >
+            {Array.from({ length: weeklyProgress.goal }).map((_, idx) => {
+              const filled = idx < weeklyProgress.completed;
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    width: '8px',
+                    height: '8px',
+                    borderRadius: '50%',
+                    backgroundColor: filled
+                      ? (weeklyProgress.isGoalReached ? '#8be574' : 'rgb(215, 175, 130)')
+                      : 'rgba(221, 202, 183, 0.2)',
+                    border: filled
+                      ? '1px solid rgba(255, 255, 255, 0.65)'
+                      : '1px solid rgba(141, 109, 82, 0.5)',
+                    boxShadow: filled
+                      ? (weeklyProgress.isGoalReached
+                          ? '0 0 7px rgba(139, 229, 116, 0.85)'
+                          : '0 0 6px rgba(215, 175, 130, 0.75)')
+                      : 'none'
+                  }}
+                />
+              );
+            })}
+          </div>
+          <span style={{
+            fontFamily: 'var(--font-gothic)',
+            fontSize: '10px',
+            fontWeight: 700,
+            letterSpacing: '0.3px',
+            color: weeklyProgress.isGoalReached ? '#8be574' : 'var(--coraline-parchment)',
+            opacity: weeklyProgress.isGoalReached ? 1 : 0.85,
+            textShadow: '0 1px 3px rgba(0, 0, 0, 0.9)'
+          }}>
+            {weeklyProgress.isGoalReached
+              ? `✦ Obiettivo settimana raggiunto (${weeklyProgress.completed}/${weeklyProgress.goal})`
+              : `Obiettivo settimana: ${weeklyProgress.completed}/${weeklyProgress.goal}`}
+          </span>
+        </div>
       </div>
 
       <style>{`
@@ -428,6 +488,7 @@ const BobinskyWorkoutCard = React.memo(function BobinskyWorkoutCard({
           }
         }
       `}</style>
+        </div>
         </div>
       </div>
     </div>

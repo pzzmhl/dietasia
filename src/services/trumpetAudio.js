@@ -4,6 +4,8 @@
  * - Eseguito all'apparizione del topo a sinistra e al tocco
  */
 
+import { isSfxEnabled } from './soundEffects.js';
+
 const TRUMPET_AUDIO_SRC = '/audio/trumpet.m4a';
 
 let trumpetAudioInstance = null;
@@ -26,7 +28,7 @@ function getTrumpetAudio() {
  * Riproduce la fanfara veloce di trombetta del topo saltatore
  */
 export function playTrumpetFanfare(volume = 0.85) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || !isSfxEnabled()) return;
   const audio = getTrumpetAudio();
   if (!audio) return;
 

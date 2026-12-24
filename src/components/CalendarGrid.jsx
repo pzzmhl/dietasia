@@ -9,6 +9,8 @@ import coralineDollBg from '../assets/coraline-doll-bg.webp';
 import bobinskyWorkoutBg from '../assets/bobinsky-circus-calendar-bg.webp';
 import { triggerHapticFeedback, hapticButtonStitch, hapticLight } from '../utils/haptics';
 import { getUIElementExplanation } from '../data/catExplanations';
+import { getWeeklyWorkoutProgress } from '../utils/storage';
+import SnowCap from './SnowCap';
 
 const DayWorkoutModal = lazy(() => import('./DayWorkoutModal'));
 
@@ -308,7 +310,9 @@ const CalendarGrid = React.memo(function CalendarGrid({
   onResetToCurrentMonth,
   onCatSpeak,
   workoutModalState: propWorkoutModalState,
-  onWorkoutModalStateChange
+  onWorkoutModalStateChange,
+  isSnowActive = false,
+  weeklyWorkoutGoal = 3
 }) {
   const touchStartRef = useRef(null);
   const [calendarMode, setCalendarMode] = useState('diet'); // 'diet' | 'workout'
@@ -359,6 +363,11 @@ const CalendarGrid = React.memo(function CalendarGrid({
     };
   }, [displayYear, displayMonth, propTodayStr]);
 
+  const weeklyProgress = useMemo(
+    () => getWeeklyWorkoutProgress(workoutLogs, todayStr, weeklyWorkoutGoal),
+    [workoutLogs, todayStr, weeklyWorkoutGoal]
+  );
+
   // Gestione Swipe Orizzontale Naturale per Sfogliare i Mesi (Thumb Reach)
   const handleTouchStart = (e) => {
     if (e.touches && e.touches.length === 1) {
@@ -392,31 +401,32 @@ const CalendarGrid = React.memo(function CalendarGrid({
   const GRID_GAP = '4px';
 
   return (
-    <div 
-      className="perf-contain-card"
-      onTouchStart={handleTouchStart}
-      onTouchEnd={handleTouchEnd}
-      style={{ 
-        width: '100%',
-        borderRadius: '24px',
-        background: calendarMode === 'workout'
-          ? 'linear-gradient(180deg, rgba(38, 16, 12, 0.96) 0%, rgba(24, 10, 8, 0.98) 55%, rgba(14, 6, 5, 1) 100%)'
-          : 'linear-gradient(180deg, rgba(13, 44, 73, 0.95) 0%, rgba(8, 26, 44, 0.98) 55%, rgba(4, 14, 25, 1) 100%)',
-        border: calendarMode === 'workout'
-          ? '1.5px solid rgba(141, 109, 82, 0.65)'
-          : '1.5px solid rgba(199, 164, 14, 0.45)',
-        boxShadow: calendarMode === 'workout'
-          ? '0 16px 40px rgba(0, 0, 0, 0.95), inset 0 1.5px 0 0 rgba(197, 155, 109, 0.45), inset 0 0 24px rgba(83, 21, 14, 0.55)'
-          : '0 16px 40px rgba(0, 0, 0, 0.92), inset 0 1.5px 0 0 rgba(216, 198, 21, 0.38), inset 0 0 24px rgba(13, 44, 73, 0.65)',
-        padding: '16px 12px 14px 12px', 
-        marginBottom: '16px',
-        boxSizing: 'border-box',
-        position: 'relative',
-        overflow: 'hidden',
-        touchAction: 'manipulation',
-        transition: 'border-color 0.35s ease, background 0.35s ease, box-shadow 0.35s ease'
-      }}
-    >
+    <div style={{ position: 'relative', width: '100%', marginBottom: '16px' }}>
+      <SnowCap active={isSnowActive} variant="wide-b" />
+      <div 
+        className="perf-contain-card"
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        style={{ 
+          width: '100%',
+          borderRadius: '24px',
+          background: calendarMode === 'workout'
+            ? 'linear-gradient(180deg, rgba(38, 16, 12, 0.96) 0%, rgba(24, 10, 8, 0.98) 55%, rgba(14, 6, 5, 1) 100%)'
+            : 'linear-gradient(180deg, rgba(13, 44, 73, 0.95) 0%, rgba(8, 26, 44, 0.98) 55%, rgba(4, 14, 25, 1) 100%)',
+          border: calendarMode === 'workout'
+            ? '1.5px solid rgba(141, 109, 82, 0.65)'
+            : '1.5px solid rgba(199, 164, 14, 0.45)',
+          boxShadow: calendarMode === 'workout'
+            ? '0 16px 40px rgba(0, 0, 0, 0.95), inset 0 1.5px 0 0 rgba(197, 155, 109, 0.45), inset 0 0 24px rgba(83, 21, 14, 0.55)'
+            : '0 16px 40px rgba(0, 0, 0, 0.92), inset 0 1.5px 0 0 rgba(216, 198, 21, 0.38), inset 0 0 24px rgba(13, 44, 73, 0.65)',
+          padding: '16px 12px 14px 12px', 
+          boxSizing: 'border-box',
+          position: 'relative',
+          overflow: 'hidden',
+          touchAction: 'manipulation',
+          transition: 'border-color 0.35s ease, background 0.35s ease, box-shadow 0.35s ease'
+        }}
+      >
       {/* SFONDO CON CIELO STELLATO MAGICO DI CORALINE (VIGNETTA NATIVA ZERO FBO) */}
       <div style={{
         position: 'absolute',
@@ -542,6 +552,15 @@ const CalendarGrid = React.memo(function CalendarGrid({
             triggerHapticFeedback('selection');
             if (onResetToCurrentMonth) {
               onResetToCurrentMonth();
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              triggerHapticFeedback('selection');
+              if (onResetToCurrentMonth) {
+                onResetToCurrentMonth();
+              }
             }
           }}
           title="Tocca per tornare al mese corrente"
@@ -682,6 +701,73 @@ const CalendarGrid = React.memo(function CalendarGrid({
         ))}
       </div>
 
+      {/* OBIETTIVO SETTIMANALE DI BOBINSKY (visibile in modalità Allenamento) */}
+      {calendarMode === 'workout' && (
+        <div
+          aria-label={`Obiettivo settimanale allenamenti: ${weeklyProgress.completed} su ${weeklyProgress.goal}`}
+          style={{
+            position: 'relative',
+            zIndex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: '8px',
+            marginTop: '12px',
+            padding: '7px 12px',
+            borderRadius: '12px',
+            backgroundColor: 'rgba(28, 12, 10, 0.85)',
+            border: weeklyProgress.isGoalReached
+              ? '1px solid rgba(139, 229, 116, 0.55)'
+              : '1px solid rgba(197, 155, 109, 0.42)',
+            boxShadow: 'inset 0 1px 0 rgba(255, 245, 225, 0.12)'
+          }}
+        >
+          <span style={{
+            fontFamily: 'var(--font-gothic)',
+            fontSize: '10.5px',
+            fontWeight: 700,
+            color: weeklyProgress.isGoalReached ? '#8be574' : '#D4D2BB',
+            letterSpacing: '0.4px'
+          }}>
+            {weeklyProgress.isGoalReached ? '✦ Settimana:' : 'Settimana:'}
+          </span>
+          <div aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+            {Array.from({ length: weeklyProgress.goal }).map((_, idx) => {
+              const filled = idx < weeklyProgress.completed;
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '50%',
+                    backgroundColor: filled
+                      ? (weeklyProgress.isGoalReached ? '#8be574' : 'rgb(215, 175, 130)')
+                      : 'rgba(212, 210, 187, 0.16)',
+                    border: filled
+                      ? '1px solid rgba(255, 255, 255, 0.6)'
+                      : '1px solid rgba(141, 109, 82, 0.5)',
+                    boxShadow: filled
+                      ? (weeklyProgress.isGoalReached
+                          ? '0 0 8px rgba(139, 229, 116, 0.85)'
+                          : '0 0 6px rgba(197, 155, 109, 0.8)')
+                      : 'none'
+                  }}
+                />
+              );
+            })}
+          </div>
+          <span style={{
+            fontFamily: 'var(--font-gothic)',
+            fontSize: '11px',
+            fontWeight: 800,
+            color: weeklyProgress.isGoalReached ? '#8be574' : 'rgb(235, 195, 150)'
+          }}>
+            {weeklyProgress.completed}/{weeklyProgress.goal}
+          </span>
+        </div>
+      )}
+
       {/* SLIDER / SEGMENTED CONTROL DINAMICO: SI ADATTA AL TEMA ATTIVO (DIETA / ALLENAMENTO) */}
       <div
         role="tablist"
@@ -806,12 +892,14 @@ const CalendarGrid = React.memo(function CalendarGrid({
           <DayWorkoutModal
             isOpen={workoutModalState.isOpen}
             dateStr={workoutModalState.dateStr}
+            todayStr={todayStr}
             currentStatus={workoutModalState.dateStr && workoutLogs ? workoutLogs[workoutModalState.dateStr] : null}
             onSelectStatus={handleSelectWorkoutFromModal}
             onClose={handleCloseWorkoutModal}
           />
         )}
       </Suspense>
+      </div>
     </div>
   );
 });

@@ -66,12 +66,31 @@ jobs:
       - name: 🔑 Grant execute permissions to Gradle wrapper
         run: chmod +x android/gradlew
 
-      - name: ⚙️ Compile Android Debug APK
+      - name: ⚙️ Compile Android APK (Signed Release if Keystore configured, else Debug)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           cd android
-          ./gradlew assembleDebug --no-daemon
-          cd ..
-          cp android/app/build/outputs/apk/debug/app-debug.apk Coraline-Tracker-Beta.apk
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Building signed release APK..."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > app/release-keystore.jks
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            rm -f app/release-keystore.jks
+            cd ..
+            cp android/app/build/outputs/apk/release/app-release.apk Coraline-Tracker-Beta.apk
+          else
+            echo "Keystore secrets not configured; falling back to debug APK."
+            ./gradlew assembleDebug --no-daemon
+            cd ..
+            cp android/app/build/outputs/apk/debug/app-debug.apk Coraline-Tracker-Beta.apk
+          fi
 
       - name: 🚀 Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -103,7 +122,12 @@ jobs:
           tag_name: ${{ inputs.tag_name || github.ref_name }}
           name: Coraline Tracker ${{ inputs.tag_name || github.ref_name }}
           body: |
-            ### 🪡 Coraline Tracker per Asia
-            - **Aggiornamento Automatico Silenzioso (OTA)**: chi ha già l'app installata riceve gli aggiornamenti in automatico in background (`coraline-ota-bundle.zip`) senza dover cliccare nulla.
-            - **Prima Installazione Android**: scarica il file **Coraline-Tracker-Beta.apk** qui sotto.
-            - Esperienza nativa a tema Coraline (fasi lunari, bottoni neri, chiavi jolly, allenamenti Bobinsky, porticina segreta e gatto tutor).
+            ### 🪡 Coraline Tracker v2.9.0 per Asia
+            - **Modalità Neve (24 Dic – 10 Gen)**: fiocchi animati e neve sagomata su tutti i box, con toggle dedicato nelle Impostazioni.
+            - **Notifiche 2.0**: azioni rapide 1-tap dalla tendina Android (`Pietra Verde`, `Chiave`, `Apri Diario`), coda rolling 7 giorni con 36 testi vari anti-pressione e Recupero Gentile al Mattino opzionale.
+            - **La Lettera del Gatto**: riepilogo narrativo e metrico di fine mese con confronto col mese precedente e P.S. di Wybie.
+            - **Obiettivo Allenamenti Settimanale**: target 1–7 personalizzabile con indicatori luminosi su Bobinsky, calendario `All.` e Dashboard.
+            - **Effetti Sonori & Spotify**: toggle dedicato per mutare Gatto/Topo e pausa automatica della musica quando si apre Spotify dalla Porticina.
+            - **Cloud Più Sicuro & Bug Fix**: unione automatica dei dati (`Smart Merge`), pulsante *Ripristina Cloud*, fix orari tondi `20:00`, fix frasi notturne/`cheat_key` e nuova icona monocromatica status bar (`ic_stat_coraline`).
+            - **Aggiornamento Automatico Silenzioso (OTA)**: chi ha già l'app installata riceve gli aggiornamenti web in automatico (`coraline-ota-bundle.zip`).
+            - **APK completo Android**: scarica **Coraline-Tracker-Beta.apk** per includere anche la nuova icona nativa delle notifiche e la configurazione Android aggiornata.

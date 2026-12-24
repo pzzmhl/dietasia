@@ -5,7 +5,9 @@ import { STORAGE_KEYS } from '../constants/storageKeys.js';
 import { 
   exportFullCloudBackupPayload,
   restoreFullCloudBackupPayload,
-  saveCustomAvatar
+  mergeAndRestoreCloudBackup,
+  saveCustomAvatar,
+  getAllLogs
 } from '../utils/storage';
 import {
   isSupabaseConfigured,
@@ -13,12 +15,16 @@ import {
   supabaseSignIn,
   supabaseSignUp,
   supabaseSignOut,
-  uploadBackupToSupabase
+  uploadBackupToSupabase,
+  downloadBackupFromSupabase,
+  markCloudBackupSyncedAt,
+  triggerDebouncedCloudSync
 } from '../services/supabase';
 import {
   getSyncStatus,
   subscribeSyncStatus,
-  flushSyncQueue
+  flushSyncQueue,
+  enqueueSyncOperation
 } from '../utils/syncQueue.js';
 import {
   checkForAppUpdates,
@@ -28,7 +34,9 @@ import {
 import { 
   scheduleDailyReminder, 
   cancelDailyReminder, 
-  sendTestReminderNotification 
+  sendTestReminderNotification,
+  getNotificationHealthStatus,
+  openExactAlarmSettings
 } from '../utils/notifications';
 import { 
   triggerHapticFeedback,
@@ -40,6 +48,13 @@ import {
   setMusicEnabled, 
   subscribeMusicState 
 } from '../services/backgroundMusic';
+import {
+  isSfxEnabled,
+  setSfxEnabled,
+  subscribeSfxState
+} from '../services/soundEffects';
+import SnowCap from './SnowCap';
+import { SNOW_EVENT_END_LABEL } from '../utils/seasonalEvents';
 
 /**
  * CoralineButtonSwitch:
@@ -47,6 +62,7 @@ import {
  * animazione fluida stop-motion, rim-lighting e feedback aptico.
  */
 function CoralineButtonSwitch({ checked, onChange, ariaLabel, accentColor = '#8be574' }) {
+  const isSnowAccent = accentColor === '#93c5fd';
   return (
     <button
       type="button"
@@ -63,10 +79,14 @@ function CoralineButtonSwitch({ checked, onChange, ariaLabel, accentColor = '#8b
         width: '52px',
         height: '28px',
         borderRadius: '14px',
-        backgroundColor: checked ? 'rgba(14, 58, 30, 0.95)' : 'rgba(8, 20, 33, 0.9)',
+        backgroundColor: checked
+          ? (isSnowAccent ? 'rgba(18, 46, 78, 0.95)' : 'rgba(14, 58, 30, 0.95)')
+          : 'rgba(8, 20, 33, 0.9)',
         border: checked ? `1.5px solid ${accentColor}` : '1.5px solid rgba(139, 229, 116, 0.22)',
         boxShadow: checked
-          ? `0 0 10px rgba(139, 229, 116, 0.38), inset 0 2px 4px rgba(0, 0, 0, 0.6)`
+          ? (isSnowAccent
+              ? '0 0 10px rgba(147, 197, 253, 0.42), inset 0 2px 4px rgba(0, 0, 0, 0.6)'
+              : '0 0 10px rgba(139, 229, 116, 0.38), inset 0 2px 4px rgba(0, 0, 0, 0.6)')
           : 'inset 0 2px 4px rgba(0, 0, 0, 0.7)',
         cursor: 'pointer',
         padding: 0,
@@ -88,11 +108,15 @@ function CoralineButtonSwitch({ checked, onChange, ariaLabel, accentColor = '#8b
           transform: checked ? 'translateX(24px)' : 'translateX(0px)',
           transition: 'transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), background 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease',
           background: checked
-            ? 'radial-gradient(circle at 35% 35%, #2a4734 0%, #11271a 70%, #06110a 100%)'
+            ? (isSnowAccent
+                ? 'radial-gradient(circle at 35% 35%, #2b4c73 0%, #122842 70%, #07121f 100%)'
+                : 'radial-gradient(circle at 35% 35%, #2a4734 0%, #11271a 70%, #06110a 100%)')
             : 'radial-gradient(circle at 35% 35%, #273b4e 0%, #122130 70%, #080f16 100%)',
           border: checked ? `1.5px solid ${accentColor}` : '1.5px solid rgba(221, 202, 183, 0.4)',
           boxShadow: checked
-            ? '0 2px 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(139, 229, 116, 0.6)'
+            ? (isSnowAccent
+                ? '0 2px 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(147, 197, 253, 0.6)'
+                : '0 2px 6px rgba(0, 0, 0, 0.85), 0 0 8px rgba(139, 229, 116, 0.6)')
             : '0 2px 5px rgba(0, 0, 0, 0.75)',
           display: 'flex',
           alignItems: 'center',
@@ -105,7 +129,9 @@ function CoralineButtonSwitch({ checked, onChange, ariaLabel, accentColor = '#8b
             width: '13px',
             height: '13px',
             borderRadius: '50%',
-            border: checked ? '1px solid rgba(139, 229, 116, 0.55)' : '1px solid rgba(221, 202, 183, 0.25)',
+            border: checked
+              ? (isSnowAccent ? '1px solid rgba(147, 197, 253, 0.55)' : '1px solid rgba(139, 229, 116, 0.55)')
+              : '1px solid rgba(221, 202, 183, 0.25)',
             boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.6)',
             display: 'grid',
             gridTemplateColumns: '1fr 1fr',
@@ -133,7 +159,14 @@ export default function SecretSettingsModal({
   onRestoreSuccess = () => {},
   onOpenDailyGreeting = () => {},
   customAvatar = null,
-  onAvatarChange = () => {}
+  onAvatarChange = () => {},
+  isSnowEventWindow = false,
+  snowModeEnabled = true,
+  onToggleSnowMode = () => {},
+  weeklyWorkoutGoal = 3,
+  onChangeWeeklyWorkoutGoal = () => {},
+  isTodayAlreadyLogged = false,
+  onOpenMonthlyLetter = () => {}
 }) {
   const [activeTab, setActiveTab] = useState(initialTab === 'profile' ? 'profile' : 'settings');
   const avatarFileInputRef = useRef(null);
@@ -159,13 +192,40 @@ export default function SecretSettingsModal({
     }
   });
 
+  const [morningRecoveryEnabled, setMorningRecoveryEnabled] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED) !== 'false';
+    } catch (e) {
+      return true;
+    }
+  });
+
+  const [morningRecoveryTime, setMorningRecoveryTime] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.MORNING_RECOVERY_TIME) || '09:15';
+    } catch (e) {
+      return '09:15';
+    }
+  });
+
+  const [notifHealth, setNotifHealth] = useState(null);
   const [testNotificationStatus, setTestNotificationStatus] = useState(null);
 
-  // Stato Musica d'Atmosfera
+  // Stato Musica d'Atmosfera & Effetti Sonori
   const [musicOn, setMusicOn] = useState(() => isMusicEnabled());
+  const [sfxOn, setSfxOn] = useState(() => isSfxEnabled());
 
   // Stato Vibrazione Tattile
   const [hapticsOn, setHapticsOn] = useState(() => isHapticsEnabled());
+
+  // Stato Animazioni Fluttuanti
+  const [floatingFxOn, setFloatingFxOn] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.FLOATING_FX) !== 'false';
+    } catch (e) {
+      return true;
+    }
+  });
 
   // Stato Sfondo Vortice
   const [vortexOn, setVortexOn] = useState(() => {
@@ -197,19 +257,22 @@ export default function SecretSettingsModal({
   const [updateCheckStatus, setUpdateCheckStatus] = useState(null);
   const [availableUpdate, setAvailableUpdate] = useState(null);
 
-  // Allinea activeTab quando initialTab cambia all'apertura
+  // Allinea activeTab e diagnostica permessi notifiche all'apertura
   useEffect(() => {
     if (isOpen) {
       setActiveTab(initialTab === 'profile' ? 'profile' : 'settings');
+      getNotificationHealthStatus().then(setNotifHealth).catch(() => {});
     }
   }, [isOpen, initialTab]);
 
-  // Sincronizza stato musica e sync live + pulizia timer all'unmount
+  // Sincronizza stato musica, sfx e sync live + pulizia timer all'unmount
   useEffect(() => {
     const unsubMusic = subscribeMusicState(setMusicOn);
+    const unsubSfx = subscribeSfxState(setSfxOn);
     const unsubSync = subscribeSyncStatus(setSyncStatus);
     return () => {
       if (typeof unsubMusic === 'function') unsubMusic();
+      if (typeof unsubSfx === 'function') unsubSfx();
       if (typeof unsubSync === 'function') unsubSync();
       if (testNotifTimerRef.current) clearTimeout(testNotifTimerRef.current);
       if (updateStatusTimerRef.current) clearTimeout(updateStatusTimerRef.current);
@@ -235,16 +298,42 @@ export default function SecretSettingsModal({
 
   // --- HANDLER PREFERENZE ---
 
+  const syncReminderSchedule = (opts = {}) => {
+    const nextEveningEnabled = opts.reminderEnabled !== undefined ? opts.reminderEnabled : reminderEnabled;
+    const nextEveningTime = opts.reminderTime || reminderTime;
+    const nextMorningEnabled = opts.morningRecoveryEnabled !== undefined ? opts.morningRecoveryEnabled : morningRecoveryEnabled;
+    const nextMorningTime = opts.morningRecoveryTime || morningRecoveryTime;
+
+    enqueueSyncOperation({
+      type: 'preferences',
+      key: 'reminder',
+      payload: {
+        reminderEnabled: nextEveningEnabled,
+        reminderTime: nextEveningTime,
+        morningRecoveryEnabled: nextMorningEnabled,
+        morningRecoveryTime: nextMorningTime
+      }
+    });
+    triggerDebouncedCloudSync(exportFullCloudBackupPayload);
+
+    if (nextEveningEnabled || nextMorningEnabled) {
+      scheduleDailyReminder(nextEveningTime, isTodayAlreadyLogged, {
+        allLogs: getAllLogs(),
+        reminderEnabled: nextEveningEnabled,
+        morningRecoveryEnabled: nextMorningEnabled,
+        morningRecoveryTime: nextMorningTime
+      });
+    } else {
+      cancelDailyReminder();
+    }
+  };
+
   const handleToggleReminder = (enabled) => {
     setReminderEnabled(enabled);
     try {
       localStorage.setItem(STORAGE_KEYS.REMINDER_ENABLED, enabled ? 'true' : 'false');
     } catch (e) {}
-    if (enabled) {
-      scheduleDailyReminder(reminderTime);
-    } else {
-      cancelDailyReminder();
-    }
+    syncReminderSchedule({ reminderEnabled: enabled });
   };
 
   const handleChangeReminderTime = (timeVal) => {
@@ -252,9 +341,29 @@ export default function SecretSettingsModal({
     try {
       localStorage.setItem(STORAGE_KEYS.REMINDER_TIME, timeVal);
     } catch (e) {}
-    if (reminderEnabled) {
-      scheduleDailyReminder(timeVal);
-    }
+    syncReminderSchedule({ reminderTime: timeVal });
+  };
+
+  const handleToggleMorningRecovery = (enabled) => {
+    setMorningRecoveryEnabled(enabled);
+    try {
+      localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_ENABLED, enabled ? 'true' : 'false');
+    } catch (e) {}
+    syncReminderSchedule({ morningRecoveryEnabled: enabled });
+  };
+
+  const handleChangeMorningRecoveryTime = (timeVal) => {
+    setMorningRecoveryTime(timeVal);
+    try {
+      localStorage.setItem(STORAGE_KEYS.MORNING_RECOVERY_TIME, timeVal);
+    } catch (e) {}
+    syncReminderSchedule({ morningRecoveryTime: timeVal });
+  };
+
+  const handleOpenExactAlarmSettings = async () => {
+    triggerHapticFeedback('selection');
+    const updatedHealth = await openExactAlarmSettings();
+    setNotifHealth(updatedHealth);
   };
 
   const scheduleTestNotifClear = (ms = 3500) => {
@@ -294,9 +403,30 @@ export default function SecretSettingsModal({
     setMusicOn(val);
   };
 
+  const handleToggleSfx = (val) => {
+    setSfxEnabled(val);
+    setSfxOn(val);
+  };
+
   const handleToggleHaptics = (val) => {
     setHapticsEnabled(val);
     setHapticsOn(val);
+  };
+
+  const handleToggleFloatingFx = (val) => {
+    setFloatingFxOn(val);
+    try {
+      localStorage.setItem(STORAGE_KEYS.FLOATING_FX, val ? 'true' : 'false');
+      if (typeof document !== 'undefined') {
+        document.body.classList.toggle('no-floating-fx', !val);
+      }
+    } catch (e) {}
+  };
+
+  const handleUpdateWeeklyGoal = (delta) => {
+    triggerHapticFeedback('selection');
+    const nextGoal = Math.max(1, Math.min(7, weeklyWorkoutGoal + delta));
+    onChangeWeeklyWorkoutGoal(nextGoal);
   };
 
   const handleToggleVortex = (val) => {
@@ -337,7 +467,8 @@ export default function SecretSettingsModal({
     if (!file) return;
 
     if (!file.type.startsWith('image/')) {
-      alert('Seleziona un file immagine valido (JPG, PNG, WebP).');
+      setCloudMessage({ type: 'error', text: 'Seleziona un file immagine valido (JPG, PNG, WebP).' });
+      scheduleCloudMsgClear(3500);
       return;
     }
 
@@ -407,14 +538,38 @@ export default function SecretSettingsModal({
 
     setCloudLoading(true);
     setCloudMessage(null);
+    const mergeCloudAfterLogin = async (welcomeText) => {
+      try {
+        const cloudRes = await downloadBackupFromSupabase();
+        if (cloudRes && cloudRes.data) {
+          const merged = mergeAndRestoreCloudBackup(cloudRes.data, { preferCloudOnConflict: false });
+          markCloudBackupSyncedAt(cloudRes.updatedAt);
+          setLastSyncTime(cloudRes.updatedAt);
+          onRestoreSuccess();
+          if (merged.localHadExtraData) {
+            enqueueSyncOperation({ type: 'full_merge', key: 'post_login', payload: { merged: true } });
+            flushSyncQueue();
+          }
+          setCloudMessage({
+            type: 'success',
+            text: `${welcomeText} Dati uniti al sicuro (${merged.importedCount} giorni).`
+          });
+          return;
+        }
+      } catch (dlErr) {
+        // Nessun backup remoto ancora presente: possiamo caricare i dati locali in sicurezza
+      }
+      setCloudMessage({ type: 'success', text: welcomeText });
+      flushSyncQueue();
+    };
+
     try {
       if (cloudMode === 'signup') {
         const signUpData = await supabaseSignUp(cloudEmail, cloudPassword);
         if (signUpData && signUpData.session && signUpData.user) {
           setCloudUser(signUpData.user);
           triggerHapticFeedback('success');
-          setCloudMessage({ type: 'success', text: `✓ Account creato e connesso come ${signUpData.user.email}!` });
-          flushSyncQueue();
+          await mergeCloudAfterLogin(`✓ Account creato e connesso come ${signUpData.user.email}!`);
         } else {
           setCloudMessage({ type: 'success', text: '✓ Account creato! Controlla la mail per confermare o effettua l\'accesso.' });
         }
@@ -423,11 +578,36 @@ export default function SecretSettingsModal({
         const user = await getSupabaseUser();
         setCloudUser(user);
         triggerHapticFeedback('success');
-        setCloudMessage({ type: 'success', text: `✓ Bentornata, ${user.email}!` });
-        flushSyncQueue();
+        await mergeCloudAfterLogin(`✓ Bentornata, ${user.email}!`);
       }
     } catch (err) {
       setCloudMessage({ type: 'error', text: `✕ ${err.message || 'Errore di autenticazione'}` });
+    } finally {
+      setCloudLoading(false);
+    }
+  };
+
+  const handleManualCloudRestore = async () => {
+    triggerHapticFeedback('selection');
+    setCloudLoading(true);
+    setCloudMessage({ type: 'info', text: 'Scaricamento e unione sicura dal Cloud...' });
+    try {
+      const cloudRes = await downloadBackupFromSupabase();
+      if (!cloudRes || !cloudRes.data) {
+        throw new Error('Nessun dato valido trovato nel Cloud.');
+      }
+      const merged = mergeAndRestoreCloudBackup(cloudRes.data, { preferCloudOnConflict: true });
+      markCloudBackupSyncedAt(cloudRes.updatedAt);
+      setLastSyncTime(cloudRes.updatedAt);
+      onRestoreSuccess();
+      triggerHapticFeedback('success');
+      setCloudMessage({
+        type: 'success',
+        text: `✓ Ripristino completato! (${merged.importedCount} giorni uniti senza perdite)`
+      });
+      scheduleCloudMsgClear(4500);
+    } catch (err) {
+      setCloudMessage({ type: 'error', text: `✕ Errore ripristino: ${err.message}` });
     } finally {
       setCloudLoading(false);
     }
@@ -575,6 +755,7 @@ export default function SecretSettingsModal({
             zIndex: 0
           }}
         />
+        <SnowCap active={isSnowEventWindow && snowModeEnabled} variant="modal" />
 
         {/* HEADER MODALE */}
         <div style={{
@@ -710,7 +891,7 @@ export default function SecretSettingsModal({
           {/* TAB 1: PREFERENZE & DIARIO */}
           {activeTab === 'settings' && (
             <>
-              {/* 1. NOTIFICHE PROMEMORIA */}
+              {/* 1. PROMEMORIA INTELLIGENTI (NOTIFICHE 2.0) */}
               <div style={{
                 background: 'linear-gradient(180deg, rgba(8, 26, 44, 0.88) 0%, rgba(4, 16, 28, 0.94) 100%)',
                 borderRadius: '16px',
@@ -724,7 +905,7 @@ export default function SecretSettingsModal({
                       Promemoria Serale
                     </div>
                     <div style={{ fontFamily: 'var(--font-body)', fontSize: '11px', color: 'var(--coraline-parchment)', opacity: 0.75, marginTop: '2px' }}>
-                      Ricevi un avviso gentile prima di andare a dormire
+                      Coda 7 giorni con testi vari, tono anti-pressione e azioni 1-tap
                     </div>
                   </div>
                   <CoralineButtonSwitch
@@ -744,7 +925,7 @@ export default function SecretSettingsModal({
                     borderTop: '1px dashed rgba(139, 229, 116, 0.25)'
                   }}>
                     <span style={{ fontFamily: 'var(--font-gothic)', fontSize: '11.5px', color: 'var(--coraline-parchment)' }}>
-                      Orario Notifica:
+                      Orario Serale:
                     </span>
                     <input
                       type="time"
@@ -761,6 +942,93 @@ export default function SecretSettingsModal({
                         fontFamily: 'monospace'
                       }}
                     />
+                  </div>
+                )}
+
+                {/* Recupero Gentile al Mattino */}
+                <div style={{
+                  marginTop: '12px',
+                  paddingTop: '10px',
+                  borderTop: '1px solid rgba(255, 255, 255, 0.08)'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
+                    <div>
+                      <div style={{ fontFamily: 'var(--font-gothic)', fontSize: '12.5px', fontWeight: 700, color: '#f3f4f6' }}>
+                        🌅 Recupero Gentile al Mattino
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-body)', fontSize: '10.5px', color: 'var(--coraline-parchment)', opacity: 0.72, marginTop: '2px' }}>
+                        Suona solo se ieri è rimasto vuoto
+                      </div>
+                    </div>
+                    <CoralineButtonSwitch
+                      checked={morningRecoveryEnabled}
+                      onChange={handleToggleMorningRecovery}
+                      ariaLabel="Attiva o disattiva recupero gentile al mattino"
+                    />
+                  </div>
+
+                  {morningRecoveryEnabled && (
+                    <div style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      marginTop: '10px'
+                    }}>
+                      <span style={{ fontFamily: 'var(--font-gothic)', fontSize: '11.5px', color: 'var(--coraline-parchment)' }}>
+                        Orario Mattino:
+                      </span>
+                      <input
+                        type="time"
+                        value={morningRecoveryTime}
+                        onChange={(e) => handleChangeMorningRecoveryTime(e.target.value)}
+                        style={{
+                          backgroundColor: 'rgba(6, 22, 37, 0.9)',
+                          border: '1.5px solid rgba(139, 229, 116, 0.4)',
+                          borderRadius: '8px',
+                          color: 'var(--coraline-yellow)',
+                          padding: '4px 8px',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                          fontFamily: 'monospace'
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Avviso Exact Alarms su Android 12–15 se limitato dal sistema */}
+                {notifHealth && notifHealth.isNative && !notifHealth.exactAlarmGranted && (
+                  <div style={{
+                    marginTop: '12px',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    backgroundColor: 'rgba(120, 74, 18, 0.35)',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px'
+                  }}>
+                    <div style={{ fontSize: '11px', color: '#fde68a', lineHeight: 1.35 }}>
+                      Android sta limitando la precisione oraria degli allarmi. Abilitali per ricevere i promemoria puntuali.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleOpenExactAlarmSettings}
+                      style={{
+                        alignSelf: 'flex-start',
+                        backgroundColor: 'rgba(251, 191, 36, 0.2)',
+                        border: '1px solid rgba(251, 191, 36, 0.6)',
+                        borderRadius: '8px',
+                        color: '#fde68a',
+                        fontFamily: 'var(--font-gothic)',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        padding: '5px 10px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ⚙️ Consenti Allarmi Esatti
+                    </button>
                   </div>
                 )}
 
@@ -864,6 +1132,81 @@ export default function SecretSettingsModal({
                 </div>
               </div>
 
+              {/* 2b. OBIETTIVO ALLENAMENTI SETTIMANALE */}
+              <div style={{
+                background: 'linear-gradient(180deg, rgba(8, 26, 44, 0.88) 0%, rgba(4, 16, 28, 0.94) 100%)',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1.2px solid rgba(197, 155, 109, 0.34)',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+              }}>
+                <div>
+                  <div style={{ fontFamily: 'var(--font-gothic)', fontSize: '13px', fontWeight: 700, color: '#f3f4f6' }}>
+                    🎪 Obiettivo Allenamenti
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-body)', fontSize: '11px', color: 'var(--coraline-parchment)', opacity: 0.75, marginTop: '2px' }}>
+                    Sessioni settimanali con la brigata di Bobinsky
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateWeeklyGoal(-1)}
+                    disabled={weeklyWorkoutGoal <= 1}
+                    aria-label="Riduci obiettivo allenamenti settimanale"
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(6, 22, 37, 0.8)',
+                      border: '1px solid rgba(197, 155, 109, 0.4)',
+                      color: 'var(--coraline-parchment)',
+                      fontSize: '18px',
+                      fontWeight: 700,
+                      cursor: weeklyWorkoutGoal <= 1 ? 'not-allowed' : 'pointer',
+                      opacity: weeklyWorkoutGoal <= 1 ? 0.3 : 1
+                    }}
+                  >
+                    -
+                  </button>
+                  <span style={{
+                    fontFamily: 'var(--font-gothic)',
+                    fontSize: '17px',
+                    fontWeight: 900,
+                    color: 'rgb(215, 175, 130)',
+                    minWidth: '24px',
+                    textAlign: 'center'
+                  }}>
+                    {weeklyWorkoutGoal}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleUpdateWeeklyGoal(1)}
+                    disabled={weeklyWorkoutGoal >= 7}
+                    aria-label="Aumenta obiettivo allenamenti settimanale"
+                    style={{
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '8px',
+                      backgroundColor: 'rgba(6, 22, 37, 0.8)',
+                      border: '1px solid rgba(197, 155, 109, 0.4)',
+                      color: 'var(--coraline-parchment)',
+                      fontSize: '18px',
+                      fontWeight: 700,
+                      cursor: weeklyWorkoutGoal >= 7 ? 'not-allowed' : 'pointer',
+                      opacity: weeklyWorkoutGoal >= 7 ? 0.3 : 1
+                    }}
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
               {/* 3. MUSICA D'ATMOSFERA */}
               <div style={{
                 background: 'linear-gradient(180deg, rgba(8, 26, 44, 0.88) 0%, rgba(4, 16, 28, 0.94) 100%)',
@@ -888,6 +1231,33 @@ export default function SecretSettingsModal({
                   checked={musicOn}
                   onChange={handleToggleMusic}
                   ariaLabel="Attiva o disattiva musica"
+                />
+              </div>
+
+              {/* 3b. EFFETTI SONORI (GATTO & TOPO) */}
+              <div style={{
+                background: 'linear-gradient(180deg, rgba(8, 26, 44, 0.88) 0%, rgba(4, 16, 28, 0.94) 100%)',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1.2px solid rgba(139, 229, 116, 0.22)',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+              }}>
+                <div>
+                  <div style={{ fontFamily: 'var(--font-gothic)', fontSize: '13px', fontWeight: 700, color: '#f3f4f6' }}>
+                    🔔 Effetti Sonori
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-body)', fontSize: '11px', color: 'var(--coraline-parchment)', opacity: 0.75, marginTop: '2px' }}>
+                    Miagolio del Gatto e trombetta del Topo Saltatore
+                  </div>
+                </div>
+                <CoralineButtonSwitch
+                  checked={sfxOn}
+                  onChange={handleToggleSfx}
+                  ariaLabel="Attiva o disattiva effetti sonori"
                 />
               </div>
 
@@ -945,6 +1315,63 @@ export default function SecretSettingsModal({
                 />
               </div>
 
+              {/* 5a. ANIMAZIONI FLUTTUANTI */}
+              <div style={{
+                background: 'linear-gradient(180deg, rgba(8, 26, 44, 0.88) 0%, rgba(4, 16, 28, 0.94) 100%)',
+                borderRadius: '16px',
+                padding: '14px 16px',
+                border: '1.2px solid rgba(139, 229, 116, 0.22)',
+                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '12px'
+              }}>
+                <div>
+                  <div style={{ fontFamily: 'var(--font-gothic)', fontSize: '13px', fontWeight: 700, color: '#f3f4f6' }}>
+                    ✨ Animazioni Fluttuanti
+                  </div>
+                  <div style={{ fontFamily: 'var(--font-body)', fontSize: '11px', color: 'var(--coraline-parchment)', opacity: 0.75, marginTop: '2px' }}>
+                    Movimenti lenti e galleggiamento di personaggi e oggetti
+                  </div>
+                </div>
+                <CoralineButtonSwitch
+                  checked={floatingFxOn}
+                  onChange={handleToggleFloatingFx}
+                  ariaLabel="Attiva o disattiva animazioni fluttuanti"
+                />
+              </div>
+
+              {/* 5b. MODALITÀ NEVE STAGIONALE (visibile dal 24 Dicembre al 10 Gennaio) */}
+              {isSnowEventWindow && (
+                <div style={{
+                  background: 'linear-gradient(180deg, rgba(12, 34, 58, 0.90) 0%, rgba(6, 20, 36, 0.95) 100%)',
+                  borderRadius: '16px',
+                  padding: '14px 16px',
+                  border: '1.2px solid rgba(147, 197, 253, 0.34)',
+                  boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '12px'
+                }}>
+                  <div>
+                    <div style={{ fontFamily: 'var(--font-gothic)', fontSize: '13px', fontWeight: 700, color: '#f3f4f6' }}>
+                      ❄️ Modalità Neve
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-body)', fontSize: '11px', color: 'var(--coraline-parchment)', opacity: 0.78, marginTop: '2px' }}>
+                      Neve sui box e fiocchi in caduta • Evento fino al {SNOW_EVENT_END_LABEL}
+                    </div>
+                  </div>
+                  <CoralineButtonSwitch
+                    checked={snowModeEnabled}
+                    onChange={onToggleSnowMode}
+                    ariaLabel="Attiva o disattiva modalità neve"
+                    accentColor="#93c5fd"
+                  />
+                </div>
+              )}
+
               {/* 6. SALUTO DEL GATTO & CONTROLLO AGGIORNAMENTI */}
               <div style={{
                 display: 'flex',
@@ -974,6 +1401,30 @@ export default function SecretSettingsModal({
                   }}
                 >
                   ✦ Rileggi il Saluto del Buongiorno del Gatto
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHapticFeedback('selection');
+                    onOpenMonthlyLetter();
+                    onClose();
+                  }}
+                  style={{
+                    padding: '10px 14px',
+                    borderRadius: '12px',
+                    border: '1px dashed rgba(139, 229, 116, 0.4)',
+                    backgroundColor: 'rgba(139, 229, 116, 0.08)',
+                    color: '#8be574',
+                    fontFamily: 'var(--font-gothic)',
+                    fontSize: '11.5px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    textAlign: 'center',
+                    touchAction: 'manipulation'
+                  }}
+                >
+                  ✉️ Apri la Lettera del Gatto (Riepilogo Mese)
                 </button>
 
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 4px' }}>
@@ -1262,26 +1713,46 @@ export default function SecretSettingsModal({
                 )}
 
                 {isSupabaseConfigured() && cloudUser && (
-                  <button
-                    type="button"
-                    onClick={handleManualCloudBackup}
-                    disabled={cloudLoading}
-                    style={{
-                      width: '100%',
-                      padding: '10px',
-                      borderRadius: '10px',
-                      backgroundColor: 'rgba(16, 185, 129, 0.2)',
-                      border: '1.2px solid rgba(16, 185, 129, 0.65)',
-                      color: '#8be574',
-                      fontFamily: 'var(--font-gothic)',
-                      fontSize: '12px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      marginTop: '4px'
-                    }}
-                  >
-                    ✦ Salva Adesso nel Cloud
-                  </button>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '4px' }}>
+                    <button
+                      type="button"
+                      onClick={handleManualCloudBackup}
+                      disabled={cloudLoading}
+                      style={{
+                        width: '100%',
+                        padding: '10px 8px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(16, 185, 129, 0.2)',
+                        border: '1.2px solid rgba(16, 185, 129, 0.65)',
+                        color: '#8be574',
+                        fontFamily: 'var(--font-gothic)',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✦ Salva nel Cloud
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleManualCloudRestore}
+                      disabled={cloudLoading}
+                      style={{
+                        width: '100%',
+                        padding: '10px 8px',
+                        borderRadius: '10px',
+                        backgroundColor: 'rgba(56, 189, 248, 0.16)',
+                        border: '1.2px solid rgba(56, 189, 248, 0.55)',
+                        color: '#bae6fd',
+                        fontFamily: 'var(--font-gothic)',
+                        fontSize: '11px',
+                        fontWeight: 800,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      ✦ Ripristina Cloud
+                    </button>
+                  </div>
                 )}
               </div>
 

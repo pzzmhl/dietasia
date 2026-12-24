@@ -116,13 +116,11 @@ export default function UpdateAvailableModal({
           style={{
             position: 'absolute',
             inset: 0,
-            backgroundImage: `url(${vortexBg})`,
+            backgroundImage: `radial-gradient(circle at center, rgba(6, 22, 37, 0) 40%, rgba(6, 22, 37, 0.88) 90%), url(${vortexBg})`,
             backgroundPosition: 'center center',
             backgroundSize: 'cover',
             backgroundRepeat: 'no-repeat',
-            opacity: 0.12,
-            filter: 'blur(1.5px)',
-            WebkitFilter: 'blur(1.5px)',
+            opacity: 0.14,
             pointerEvents: 'none',
             borderRadius: 'inherit',
             zIndex: 0
